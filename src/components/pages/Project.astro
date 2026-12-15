@@ -1,9 +1,11 @@
 ---
 import Arrow from "../../assets/icons/arrow.svg";
-import { getCopy, getProjectDescription, getProjects, type Project } from "../../content";
-import { SLOTS, slotImage } from "../../image";
+import { getCopy, getProjectDescription, getProjects } from "../../content";
+import type { Project } from "../../content";
 import { localePath } from "../../i18n/routes";
-import { t, type Locale } from "../../i18n/ui";
+import { t } from "../../i18n/ui";
+import type { Locale } from "../../i18n/ui";
+import { SLOTS, slotImage } from "../../image";
 import MainLayout from "../../layouts/MainLayout.astro";
 import Carousel from "../Carousel.astro";
 import Footer from "../Footer.astro";
@@ -29,9 +31,7 @@ const nextProject = projects[index + 1]?.slug ?? "";
     <a href={localePath(locale, "/projects")}>
       <Arrow class="absolute left-8 hidden h-6 lg:block" />
     </a>
-    <div
-      class="mb-12 break-normal px-8 text-xl leading-[28px] md:px-[27%] md:leading-[25px] xl:px-[33%] xl:text-2xl xl:leading-[30px]"
-    >
+    <div class="mb-12 break-normal px-8 text-xl leading-[28px] md:px-[27%] md:leading-[25px] xl:px-[33%] xl:text-2xl xl:leading-[30px]">
       {description}
     </div>
     <Carousel images={project.images} />

@@ -6,7 +6,7 @@ const base = new URL(process.argv[2] ?? "https://adealma.afonsojramos.workers.de
 const canonicalOrigin = new URL(process.argv[3] ?? base.origin).origin;
 const paths = ["/", "/about", "/projects", ...projects.map(({ slug }) => `/projects/${slug}`)];
 const images = new Set<string>();
-const pages: { path: string; html: string }[] = [];
+const pages: Array<{ path: string; html: string }> = [];
 
 async function get(path: string, status = 200) {
   const response = await fetch(new URL(path, base), {

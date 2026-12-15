@@ -30,7 +30,7 @@ export interface Project {
   date: string;
   endDate: string;
   slug: string;
-  images: ProjectImage[];
+  images: Array<ProjectImage>;
   banner: Media;
   preview: Media;
 }
@@ -39,11 +39,11 @@ export interface SiteCopy {
   site_name: string;
   site_slogan: string;
   description: string;
-  about_description: string[];
+  about_description: Array<string>;
   about_title: string;
-  about_images: ProjectImage[];
+  about_images: Array<ProjectImage>;
   projects_title: string;
-  projects_description: string[];
+  projects_description: Array<string>;
 }
 
 /**
@@ -83,8 +83,8 @@ type SiteRow = Pick<SiteCopy, "site_name" | "site_slogan" | "description">;
 interface PageRow {
   slug: string;
   title: string;
-  paragraphs: Paragraph[];
-  images?: ProjectImage[];
+  paragraphs: Array<Paragraph>;
+  images?: Array<ProjectImage>;
 }
 
 /**
@@ -96,7 +96,7 @@ function bundledMedia(filename: string, alt: string): Media {
   return { src: `/images/${filename}.webp`, alt };
 }
 
-function bundledGallery(items: { filename: string; alt: string }[]): ProjectImage[] {
+function bundledGallery(items: Array<{ filename: string; alt: string }>): Array<ProjectImage> {
   return items.map((item) => ({ image: bundledMedia(item.filename, item.alt), alt: item.alt }));
 }
 
@@ -121,7 +121,7 @@ function hasKnownStatus(row: ProjectRow): row is ProjectRow & { sale_status: Pro
   return isProjectStatus(row.sale_status);
 }
 
-function bundledProjects(): Project[] {
+function bundledProjects(): Array<Project> {
   return projectsData.map((entry) => {
     if (!isProjectStatus(entry.status)) {
       throw new Error(`Unknown project status "${entry.status}" for ${entry.slug}`);
@@ -143,12 +143,14 @@ function bundledProjects(): Project[] {
  */
 type Cache = App.Locals & {
   copy?: Map<Locale, Promise<SiteCopy>>;
-  projects?: Map<Locale, Promise<ProjectEntry[]>>;
+  projects?: Map<Locale, Promise<Array<ProjectEntry>>>;
 };
 
 function cached<T>(store: Map<Locale, Promise<T>>, locale: Locale, load: () => Promise<T>) {
   const hit = store.get(locale);
-  if (hit) return hit;
+  if (hit) {
+    return hit;
+  }
   const pending = load();
   store.set(locale, pending);
   return pending;
@@ -173,7 +175,9 @@ async function loadCopy(locale: Locale): Promise<SiteCopy> {
     ]);
     const about = pages.entries.find(({ data }) => data.slug === "about")?.data;
     const projectsPage = pages.entries.find(({ data }) => data.slug === "projects")?.data;
-    if (!site.entry || !about || !projectsPage) return bundledCopy[locale];
+    if (!site.entry || !about || !projectsPage) {
+      return bundledCopy[locale];
+    }
     return {
       ...site.entry.data,
       about_title: about.title,
@@ -187,13 +191,13 @@ async function loadCopy(locale: Locale): Promise<SiteCopy> {
   }
 }
 
-function getProjectEntries(locals: App.Locals, locale: Locale): Promise<ProjectEntry[]> {
+function getProjectEntries(locals: App.Locals, locale: Locale): Promise<Array<ProjectEntry>> {
   const cache = locals as Cache;
   cache.projects ??= new Map();
   return cached(cache.projects, locale, () => loadProjects(locale));
 }
 
-async function loadProjects(locale: Locale): Promise<ProjectEntry[]> {
+async function loadProjects(locale: Locale): Promise<Array<ProjectEntry>> {
   try {
     const { entries } = await getEmDashCollection<"projects", ProjectRow>("projects", {
       locale: PROJECT_LOCALE,
@@ -208,7 +212,9 @@ async function loadProjects(locale: Locale): Promise<ProjectEntry[]> {
         status: sale_status,
         description: locale === "pt" ? description_pt : description_en,
       }));
-    if (projects.length > 0) return projects;
+    if (projects.length > 0) {
+      return projects;
+    }
   } catch {
     // Fall through to the copy that shipped with the build.
   }
@@ -218,7 +224,7 @@ async function loadProjects(locale: Locale): Promise<ProjectEntry[]> {
   }));
 }
 
-export async function getProjects(locals: App.Locals, locale: Locale): Promise<Project[]> {
+export async function getProjects(locals: App.Locals, locale: Locale): Promise<Array<Project>> {
   return getProjectEntries(locals, locale);
 }
 

@@ -5,22 +5,30 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   check:
     name: Lint, format, build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: jdx/mise-action@v3
-      - run: nub install
-      - run: nub run lint
-      - run: nub run format:check
-      - run: nub run build
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        with:
+          node-version-file: .node-version
+          cache: true
+      # `vp run` goes through the package scripts, so they use the project's
+      # vite-plus. The global vp's own oxfmt cannot load @astrojs/compiler-rs.
+      - run: vp run check
+      - run: vp run build
 
       # Validates the Worker config and bundle without deploying. The build
       # passes even when compatibility_date, compatibility_flags or a binding id
       # would stop the Worker from starting; this catches those.
-      - run: nubx wrangler deploy --dry-run
+      - run: vp exec wrangler deploy --dry-run
 
       # wrangler rewrites this file in place when a binding id is missing,
       # silently dropping comments and keys.

@@ -3,7 +3,7 @@ import type { ProjectImage } from "../content";
 import { SLOTS, slotImage } from "../image";
 
 interface Props {
-  images: ProjectImage[];
+  images: Array<ProjectImage>;
 }
 
 const { images } = Astro.props;
@@ -11,20 +11,18 @@ const { images } = Astro.props;
 
 <div class="flex w-screen flex-row items-center px-5">
   <swiper-container class="w-full" init="false" data-carousel>
-    {
-      images.map(({ image, alt }) => (
-        <swiper-slide>
-          <img
-            src={slotImage(image.src, "carousel", Astro.url)}
-            alt={alt}
-            width={SLOTS.carousel.width}
-            height={SLOTS.carousel.height}
-            style={{ aspectRatio: `${SLOTS.carousel.width} / ${SLOTS.carousel.height}` }}
-            class="w-full object-cover"
-          />
-        </swiper-slide>
-      ))
-    }
+    {images.map(({ image, alt }) => (
+      <swiper-slide>
+        <img
+          src={slotImage(image.src, "carousel", Astro.url)}
+          alt={alt}
+          width={SLOTS.carousel.width}
+          height={SLOTS.carousel.height}
+          style={{ aspectRatio: `${SLOTS.carousel.width} / ${SLOTS.carousel.height}` }}
+          class="w-full object-cover"
+        />
+      </swiper-slide>
+    ))}
   </swiper-container>
 </div>
 

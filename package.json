@@ -10,13 +10,11 @@
     "astro": "astro",
     "deploy": "astro build && wrangler deploy",
     "check-types": "astro check",
-    "format": "oxfmt --ignore-path .gitignore && prettier --write '**/*.astro'",
-    "format:check": "oxfmt --ignore-path .gitignore --check && prettier --check '**/*.astro'",
-    "lint": "oxlint --type-aware --deny-warnings",
-    "lint:fix": "oxlint --type-aware --fix",
-    "hooks:install": "hk install --mise",
     "cms:init": "emdash init",
-    "cms:seed": "emdash seed"
+    "cms:seed": "emdash seed",
+    "prepare": "vp config",
+    "check": "vp check --deny-warnings",
+    "check:fix": "vp check --fix"
   },
   "dependencies": {
     "@astrojs/check": "^0.9.10",
@@ -36,27 +34,16 @@
     "typescript": "^6.0.3"
   },
   "devDependencies": {
+    "@astrojs/compiler-rs": "0.6.0",
+    "@cloudflare/oxlint-config": "0.3.0",
     "@cloudflare/workers-types": "^5.20260715.1",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",
-    "oxfmt": "^0.62.0",
-    "oxlint": "^1.77.0",
-    "oxlint-tsgolint": "^7.0.2001",
-    "prettier": "^3.9.6",
-    "prettier-plugin-astro": "^0.14.1",
+    "vite-plus": "catalog:",
     "wrangler": "^4.120.0"
   },
-  "trustedDependencies": [
-    "@tailwindcss/oxide",
-    "esbuild",
-    "sharp",
-    "workerd"
-  ],
-  "devEngines": {
-    "packageManager": {
-      "name": "nub",
-      "version": "^0.6.0",
-      "onFail": "warn"
-    }
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": ">=24"
   }
 }
