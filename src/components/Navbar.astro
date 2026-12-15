@@ -20,18 +20,19 @@ const { locale, title = "", secondaryTitle = "", background = false } = Astro.pr
     background && "bg-primary-100",
   ]}
 >
-  {
-    title && (
-      <div class="z-20 flex-none text-base sm:text-xl md:ml-8">
-        <a href={localePath(locale)}>
-          <Logo locale={locale} />
-        </a>
-      </div>
-    )
-  }
+  {title && (
+    <div class="z-20 flex-none text-base sm:text-xl md:ml-8">
+      <a href={localePath(locale)}>
+        <Logo locale={locale} />
+      </a>
+    </div>
+  )}
   <div class="w-20 grow pr-6 pl-12 text-left text-base leading-none sm:text-xl md:pl-24 lg:pl-32">
     <h1 class="hidden md:inline xl:absolute xl:top-10 xl:left-0 xl:px-[33%]">
-      <span class="mr-24">{title}{secondaryTitle && ":"}</span>
+      <span class="mr-24">
+        {title}
+        {secondaryTitle && ":"}
+      </span>
       {secondaryTitle}
     </h1>
     <span class="md:hidden">{secondaryTitle || title}</span>

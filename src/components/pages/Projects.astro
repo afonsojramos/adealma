@@ -2,9 +2,10 @@
 import Arrow from "../../assets/icons/arrow.svg";
 import LinkChain from "../../assets/icons/link-chain.svg";
 import { getCopy, getProjects } from "../../content";
-import { SLOTS, slotImage } from "../../image";
 import { localePath } from "../../i18n/routes";
-import { t, type Locale } from "../../i18n/ui";
+import { t } from "../../i18n/ui";
+import type { Locale } from "../../i18n/ui";
+import { SLOTS, slotImage } from "../../image";
 import MainLayout from "../../layouts/MainLayout.astro";
 import Footer from "../Footer.astro";
 import Navbar from "../Navbar.astro";
@@ -36,9 +37,7 @@ const years = [...byYear.keys()].toSorted((a, b) => b - a);
     <a href={localePath(locale)}>
       <Arrow class="absolute left-8 hidden h-6 lg:block" />
     </a>
-    <div
-      class="mb-12 break-normal px-8 text-xl leading-[28px] md:pr-32 md:text-2xl md:leading-[30px] lg:pr-64 lg:pl-24 xl:pr-96 xl:pl-48 xl:text-3xl xl:leading-[40px] 2xl:pr-[35rem]"
-    >
+    <div class="mb-12 break-normal px-8 text-xl leading-[28px] md:pr-32 md:text-2xl md:leading-[30px] lg:pr-64 lg:pl-24 xl:pr-96 xl:pl-48 xl:text-3xl xl:leading-[40px] 2xl:pr-[35rem]">
       <p class="mb-2">{copy.projects_description[0]}</p>
     </div>
 
@@ -52,9 +51,7 @@ const years = [...byYear.keys()].toSorted((a, b) => b - a);
               class="group inline-flex items-center leading-10"
               data-sort="location"
             >
-              <Arrow
-                class="mr-2 h-2 -rotate-90 transform opacity-0 transition duration-500 group-hover:opacity-100"
-              />
+              <Arrow class="mr-2 h-2 -rotate-90 transform opacity-0 transition duration-500 group-hover:opacity-100" />
               {t(locale, "location")}
             </button>
           </th>
@@ -64,9 +61,7 @@ const years = [...byYear.keys()].toSorted((a, b) => b - a);
               class="group inline-flex items-center leading-10"
               data-sort="status"
             >
-              <Arrow
-                class="mr-2 h-2 -rotate-90 transform opacity-0 transition duration-500 group-hover:opacity-100"
-              />
+              <Arrow class="mr-2 h-2 -rotate-90 transform opacity-0 transition duration-500 group-hover:opacity-100" />
               {t(locale, "status")}
             </button>
           </th>
@@ -76,63 +71,57 @@ const years = [...byYear.keys()].toSorted((a, b) => b - a);
               class="group inline-flex items-center leading-10"
               data-sort="date"
             >
-              <Arrow
-                class="mr-2 hidden h-2 -rotate-90 transform transition duration-500 group-hover:opacity-100 md:block"
-              />
+              <Arrow class="mr-2 hidden h-2 -rotate-90 transform transition duration-500 group-hover:opacity-100 md:block" />
               {t(locale, "year")}
             </button>
           </th>
         </tr>
       </thead>
       <tbody>
-        {
-          projects.map((project) => (
-            <tr
-              class="group hidden cursor-pointer border-b-[1px] border-primary-900 text-2xl tracking-widest hover:bg-primary-300 hover:text-primary-100 child:hidden child:py-2 md:table-row child:md:table-cell"
-              data-href={localePath(locale, `/projects/${project.slug}`)}
-              data-slug={project.slug}
-              data-preview-src={slotImage(project.preview.src, "preview", Astro.url)}
-              data-preview-alt={project.preview.alt ?? project.title}
-              data-location={project.location}
-              data-status={project.status}
-              data-date={year(project.date)}
-            >
-              <td class="pr-16 pl-8 lg:pr-64 lg:pl-24 xl:pl-48">
-                <div class="flex w-max flex-row items-center">
-                  <span>{project.title}</span>
-                  <LinkChain class="w-max transform px-2 text-primary-100 opacity-0 transition duration-500 group-hover:opacity-100" />
-                </div>
-              </td>
-              <td>{project.location}</td>
-              <td class="px-5">{t(locale, project.status)}</td>
-              <td class="px-5 text-center md:text-left">
-                <span>
-                  {year(project.date)}
-                  {project.endDate ? `-${year(project.endDate)}` : ""}
-                </span>
-              </td>
-            </tr>
-          ))
-        }
-        {
-          years.map((y) => (
-            <tr class="cursor-pointer border-b-[1px] border-primary-900 text-2xl tracking-widest md:hidden">
-              <td class="flex flex-col p-0" data-year-toggle={y}>
-                <span class="px-5 py-2 text-center">{y}</span>
-                <div class="hidden flex-col" data-year-panel={y}>
-                  {byYear.get(y)?.map((project) => (
-                    <a
-                      class="border-t-[1px] border-primary-900 bg-primary-300 px-5 py-2 text-center text-2xl tracking-widest text-primary-900 hover:bg-primary-900 hover:text-primary-100"
-                      href={localePath(locale, `/projects/${project.slug}`)}
-                    >
-                      {project.title}
-                    </a>
-                  ))}
-                </div>
-              </td>
-            </tr>
-          ))
-        }
+        {projects.map((project) => (
+          <tr
+            class="group hidden cursor-pointer border-b-[1px] border-primary-900 text-2xl tracking-widest hover:bg-primary-300 hover:text-primary-100 child:hidden child:py-2 md:table-row child:md:table-cell"
+            data-href={localePath(locale, `/projects/${project.slug}`)}
+            data-slug={project.slug}
+            data-preview-src={slotImage(project.preview.src, "preview", Astro.url)}
+            data-preview-alt={project.preview.alt ?? project.title}
+            data-location={project.location}
+            data-status={project.status}
+            data-date={year(project.date)}
+          >
+            <td class="pr-16 pl-8 lg:pr-64 lg:pl-24 xl:pl-48">
+              <div class="flex w-max flex-row items-center">
+                <span>{project.title}</span>
+                <LinkChain class="w-max transform px-2 text-primary-100 opacity-0 transition duration-500 group-hover:opacity-100" />
+              </div>
+            </td>
+            <td>{project.location}</td>
+            <td class="px-5">{t(locale, project.status)}</td>
+            <td class="px-5 text-center md:text-left">
+              <span>
+                {year(project.date)}
+                {project.endDate ? `-${year(project.endDate)}` : ""}
+              </span>
+            </td>
+          </tr>
+        ))}
+        {years.map((y) => (
+          <tr class="cursor-pointer border-b-[1px] border-primary-900 text-2xl tracking-widest md:hidden">
+            <td class="flex flex-col p-0" data-year-toggle={y}>
+              <span class="px-5 py-2 text-center">{y}</span>
+              <div class="hidden flex-col" data-year-panel={y}>
+                {byYear.get(y)?.map((project) => (
+                  <a
+                    class="border-t-[1px] border-primary-900 bg-primary-300 px-5 py-2 text-center text-2xl tracking-widest text-primary-900 hover:bg-primary-900 hover:text-primary-100"
+                    href={localePath(locale, `/projects/${project.slug}`)}
+                  >
+                    {project.title}
+                  </a>
+                ))}
+              </div>
+            </td>
+          </tr>
+        ))}
       </tbody>
     </table>
 
@@ -173,13 +162,17 @@ const years = [...byYear.keys()].toSorted((a, b) => b - a);
       window.location.href = row.dataset.href ?? "/";
     });
     row.addEventListener("mouseenter", () => {
-      if (!preview || !previewImage || !row.dataset.previewSrc) return;
+      if (!preview || !previewImage || !row.dataset.previewSrc) {
+        return;
+      }
       previewImage.src = row.dataset.previewSrc;
       previewImage.alt = row.dataset.previewAlt ?? "";
       preview.style.visibility = "visible";
     });
     row.addEventListener("mouseleave", () => {
-      if (preview) preview.style.visibility = "hidden";
+      if (preview) {
+        preview.style.visibility = "hidden";
+      }
     });
   }
 
@@ -187,7 +180,9 @@ const years = [...byYear.keys()].toSorted((a, b) => b - a);
   const PREVIEW_GAP = 25;
 
   document.addEventListener("mousemove", (event) => {
-    if (!preview) return;
+    if (!preview) {
+      return;
+    }
     // Sits to the right of the cursor, and flips to the left only when that
     // would take it past the edge of the viewport.
     const right = event.clientX + PREVIEW_GAP;
@@ -216,7 +211,9 @@ const years = [...byYear.keys()].toSorted((a, b) => b - a);
 
   function paintArrows() {
     for (const [key, svg] of arrows) {
-      if (!svg) continue;
+      if (!svg) {
+        continue;
+      }
       const active = key === activeKey;
       svg.classList.toggle("opacity-0", !active);
       svg.classList.toggle("rotate-90", active && inverted);
@@ -238,7 +235,12 @@ const years = [...byYear.keys()].toSorted((a, b) => b - a);
         const result = key === "date" ? Number(left) - Number(right) : left.localeCompare(right);
         return ascending ? result : -result;
       });
-      for (const row of rows) tableBody?.appendChild(row);
+      for (const row of rows) {
+        // @cloudflare/workers-types replaces the DOM `append` signature, so `astro check`
+        // rejects `append` here.
+        // oxlint-disable-next-line unicorn/prefer-dom-node-append
+        tableBody?.appendChild(row);
+      }
       paintArrows();
     });
   }

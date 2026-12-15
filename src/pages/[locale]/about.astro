@@ -1,7 +1,7 @@
 ---
 import About from "../../components/pages/About.astro";
-import { notFound } from "../../not-found";
 import { isLocale } from "../../i18n/ui";
+import { notFound } from "../../not-found";
 
 const { locale } = Astro.params;
 if (!isLocale(locale)) {

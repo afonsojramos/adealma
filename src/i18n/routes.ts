@@ -1,4 +1,5 @@
-import { defaultLocale, type Locale } from "./ui";
+import { defaultLocale } from "./ui";
+import type { Locale } from "./ui";
 
 /** Build a path for a locale: the default locale is unprefixed, others are prefixed. */
 export function localePath(locale: Locale, path = "/"): string {

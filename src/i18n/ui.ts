@@ -24,7 +24,7 @@ const ui = {
 export type UiKey = keyof (typeof ui)[typeof defaultLocale];
 
 export function isLocale(value: string | undefined): value is Locale {
-  return value !== undefined && (locales as readonly string[]).includes(value);
+  return value !== undefined && (locales as ReadonlyArray<string>).includes(value);
 }
 
 export function t(locale: Locale, key: UiKey): string {

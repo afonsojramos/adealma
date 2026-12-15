@@ -32,7 +32,9 @@ export type Slot = keyof typeof SLOTS;
  * workers.dev serve the original because that transform route is unavailable.
  */
 export function slotImage(src: string, slot: Slot, url: URL): string {
-  if (!import.meta.env.PROD || url.hostname.endsWith(".workers.dev")) return src;
+  if (!import.meta.env.PROD || url.hostname.endsWith(".workers.dev")) {
+    return src;
+  }
   const { width, height } = SLOTS[slot];
   const options = `format=auto,width=${width},height=${height},fit=cover,gravity=auto`;
   return `/cdn-cgi/image/${options}${src}`;
