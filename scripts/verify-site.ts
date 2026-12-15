@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 
 import projects from "../src/data/projects.json" with { type: "json" };
 
-const base = new URL(process.argv[2] ?? "https://adealma.afonsojramos.workers.dev");
+const base = new URL(process.argv[2] ?? "https://adealma.pt");
 const canonicalOrigin = new URL(process.argv[3] ?? base.origin).origin;
 const paths = ["/", "/about", "/projects", ...projects.map(({ slug }) => `/projects/${slug}`)];
 const images = new Set<string>();

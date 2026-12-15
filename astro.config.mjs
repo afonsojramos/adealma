@@ -10,7 +10,7 @@ import emdash from "emdash/astro";
 
 import projects from "./src/data/projects.json" with { type: "json" };
 
-const SITE_URL = "https://adealma.afonsojramos.workers.dev";
+const SITE_URL = "https://adealma.pt";
 
 // Server-rendered routes are invisible to @astrojs/sitemap, so every page is
 // listed explicitly. English is unprefixed, Portuguese sits under /pt.
@@ -48,7 +48,7 @@ export default defineConfig({
       // sandboxed, which is why the runner is required alongside it.
       marketplace: "https://marketplace.emdashcms.com",
       sandboxRunner: "@emdash-cms/cloudflare/sandbox",
-      // Mail leaves through the EMAIL binding, from the mail.adealma.com
+      // Mail leaves through the EMAIL binding, from the mail.adealma.pt
       // sending domain. Replies go to the studio rather than the no-reply
       // address. Activate under Admin > Extensions, then pick it under
       // Settings > Email.
@@ -60,7 +60,7 @@ export default defineConfig({
         // correct; this line starts failing once EmDash widens the type.
         // @ts-expect-error -- see above
         cloudflareEmail({
-          from: { email: "no-reply@mail.adealma.com", name: "A de Alma" },
+          from: { email: "no-reply@mail.adealma.pt", name: "A de Alma" },
           replyTo: "formulaobliqua@gmail.com",
         }),
       ],
