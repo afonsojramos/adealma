@@ -12,3 +12,8 @@ allowBuilds:
   sharp: true
   workerd: true
   better-sqlite3: false
+# @cloudflare/oxlint-config ships agent skills; the lint preset works without
+# them, so pnpm does not install them.
+permissions:
+  "@cloudflare/oxlint-config":
+    skills: false
