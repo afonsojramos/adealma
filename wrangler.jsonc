@@ -5,9 +5,13 @@
   // handler, which the Cron Trigger below drives.
   "main": "src/worker.ts",
   "compatibility_date": "2026-08-01",
-  // The site serves from workers.dev until adealma.pt is delegated to
-  // Cloudflare.
+  // The live domain. www redirects to the apex via a zone ruleset in the
+  // cloud repo, so the Worker only ever serves apex traffic.
   "workers_dev": true,
+  "routes": [
+    { "pattern": "adealma.pt", "custom_domain": true },
+    { "pattern": "www.adealma.pt", "custom_domain": true },
+  ],
   "compatibility_flags": ["nodejs_compat"],
   "d1_databases": [
     {
@@ -22,7 +26,7 @@
       "bucket_name": "adealma-media",
     },
   ],
-  // Transactional mail sends from mail.adealma.com, onboarded to Cloudflare
+  // Transactional mail sends from mail.adealma.pt, onboarded to Cloudflare
   // Email Service. Its SPF, DKIM, MX and DMARC records live in the zone but
   // deliberately not in the cloud repo's Terraform: Cloudflare rotates the
   // DKIM key and owns their lifecycle.

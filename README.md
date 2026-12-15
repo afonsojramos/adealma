@@ -1,6 +1,6 @@
 # A de Alma
 
-Site for [a de alma](https://adealma.com), built with Astro, EmDash and Tailwind CSS on Cloudflare Workers.
+Site for [a de alma](https://adealma.pt), built with Astro, EmDash and Tailwind CSS on Cloudflare Workers.
 
 ![A de Alma](public/images/og.png)
 
