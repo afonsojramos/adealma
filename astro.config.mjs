@@ -7,6 +7,7 @@ import { cloudflareEmail } from "@emdash-cms/cloudflare/plugins/cloudflare-email
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "astro/config";
 import emdash from "emdash/astro";
+import { google } from "emdash/auth/providers/google";
 
 import projects from "./src/data/projects.json" with { type: "json" };
 
@@ -40,6 +41,7 @@ export default defineConfig({
     // D1 holds the content, R2 the media.
     emdash({
       siteUrl: SITE_URL,
+      authProviders: [google()],
       database: d1({ binding: "DB" }),
       storage: r2({ binding: "MEDIA" }),
       // Plugin marketplace. Installed bundles are copied into this site's own
