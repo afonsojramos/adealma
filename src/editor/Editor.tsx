@@ -5,6 +5,7 @@ import { entries, failure, logout, publish, read, save } from "./api";
 import { PageForm, ProjectForm, SiteForm } from "./Fields";
 import {
   editProject,
+  saveLocalDraft,
   pageFields,
   pageTitle,
   projectData,
@@ -73,7 +74,12 @@ function badge(item: Item) {
 function Preview({ saved, kind, close }: { saved: Saved; kind: Collection; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [locale, setLocale] = useState<Locale>(kind === "projects" ? "pt" : saved.item.locale);
-  const params = new URLSearchParams({ tipo: kind, id: saved.item.id, idioma: locale });
+  const params = new URLSearchParams({
+    tipo: kind,
+    id: saved.item.id,
+    idioma: locale,
+    versao: saved._rev,
+  });
   useEffect(() => {
     ref.current?.showModal();
   }, []);
@@ -221,8 +227,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
     if (problem) {
       if (action === "save" && !current.saved && current.kind === "projects") {
         try {
-          const localKey = current.localKey ?? prefix + crypto.randomUUID();
-          localStorage.setItem(localKey, JSON.stringify(current.data));
+          const localKey = saveLocalDraft(localStorage, prefix, current.data, current.localKey);
           setForm({ ...current, localKey });
           setDirty(false);
           setError("");

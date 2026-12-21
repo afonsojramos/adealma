@@ -1,6 +1,6 @@
 import { z } from "astro/zod";
 
-import { itemSchema, mediaPath, savedSchema } from "./model";
+import { editableValues, itemSchema, mediaPath, savedSchema } from "./model";
 import type { Collection, Item, Saved } from "./model";
 
 const problem = z.object({ error: z.object({ code: z.string() }) });
@@ -109,7 +109,20 @@ export async function save(
   const result = current
     ? await request(entryPath(collection, current.item), "PUT", { data, _rev: current._rev })
     : await request("content/projects", "POST", { data, slug, locale: "en", status: "draft" });
-  return savedSchema.parse(result);
+  const saved = savedSchema.parse(result);
+  if (
+    current &&
+    (saved.item.id !== current.item.id ||
+      saved.item.locale !== current.item.locale ||
+      saved.item.slug !== current.item.slug ||
+      JSON.stringify(editableValues(collection, data)) !==
+        JSON.stringify(editableValues(collection, saved.item.data)))
+  ) {
+    throw new Error(
+      "A versão guardada não corresponde às suas alterações. Copie o texto e volte a abrir a página.",
+    );
+  }
+  return saved;
 }
 export async function publish(collection: Collection, current: Saved) {
   await request(entryPath(collection, current.item, "/publish"), "POST", { _rev: current._rev });

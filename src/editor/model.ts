@@ -81,10 +81,15 @@ export const itemSchema = z.object({
   locale: z.enum(["en", "pt"]),
   status: z.string(),
   draftRevisionId: z.string().nullish(),
+  liveData: z.record(z.string(), z.unknown()).nullish(),
   data: z.record(z.string(), z.unknown()),
 });
 export type Item = z.infer<typeof itemSchema>;
-export const savedSchema = z.object({ item: itemSchema, _rev: z.string().min(1) });
+// A failed revision lookup can return HTTP 200 with the published fields.
+// EmDash adds liveData only when it has actually overlaid the pending draft.
+export const savedSchema = z
+  .object({ item: itemSchema, _rev: z.string().min(1) })
+  .refine(({ item }) => !item.draftRevisionId || !!item.liveData);
 export type Saved = z.infer<typeof savedSchema>;
 
 export function projectSlug(title: string, items: Array<Item>) {
@@ -159,4 +164,52 @@ export function pageTitle(slug: string | null) {
     return "Sobre";
   }
   return "Introdução aos projetos";
+}
+
+// Each key names one immutable snapshot. Two tabs can retire their common
+// starting point without either deleting the other's newer work.
+export function saveLocalDraft(
+  storage: Pick<Storage, "setItem" | "removeItem">,
+  prefix: string,
+  data: ProjectFields,
+  previous?: string,
+) {
+  const key = prefix + crypto.randomUUID();
+  storage.setItem(key, JSON.stringify(data));
+  if (previous) {
+    storage.removeItem(previous);
+  }
+  return key;
+}
+
+function image(value: Photo | null | undefined) {
+  return value ? [value.src, value.alt] : null;
+}
+function slides(rows: Array<Slide>) {
+  return rows.map((row) => [row.image.src, row.alt]);
+}
+// A PUT can return a concurrent writer's revision after rereading the row.
+// Compare the editable fields, ignoring provider-generated image metadata.
+export function editableValues(kind: Collection, fields: object) {
+  if (kind === "projects") {
+    const p = projectFields.parse(fields);
+    return [
+      p.title,
+      p.location,
+      p.sale_status,
+      p.date,
+      p.end_date,
+      p.description_pt,
+      p.description_en,
+      slides(p.images),
+      image(p.banner),
+      image(p.preview),
+    ];
+  }
+  if (kind === "pages") {
+    const p = pageFields.parse(fields);
+    return [p.title, p.paragraphs.map((row) => row.text), slides(p.images)];
+  }
+  const p = siteFields.parse(fields);
+  return [p.site_name, p.site_slogan, p.description];
 }
