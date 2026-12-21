@@ -124,7 +124,31 @@ export async function save(
   }
   return saved;
 }
+export function previewUrl(kind: Collection, saved: Saved, locale = saved.item.locale) {
+  const params = new URLSearchParams({
+    tipo: kind,
+    id: saved.item.id,
+    idioma: locale,
+    versao: saved._rev,
+    endereco: saved.item.slug ?? "",
+  });
+  return "/editar/prever?" + params.toString();
+}
 export async function publish(collection: Collection, current: Saved) {
+  // REST reads hide staged slug changes. Confirm the full draft before
+  // promoting the same revision, even if the user skipped preview.
+  const check = await fetch(previewUrl(collection, current) + "&verificar=1", {
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (check.status !== 204) {
+    throw new Error(
+      check.status === 409
+        ? "A versão ou o endereço mudou. Volte à lista e abra o rascunho novamente."
+        : "Não foi possível verificar o rascunho. Confirme a sessão e tente novamente.",
+    );
+  }
   await request(entryPath(collection, current.item, "/publish"), "POST", { _rev: current._rev });
 }
 export async function uploadPhoto(file: File) {
@@ -146,5 +170,4 @@ export async function uploadPhoto(file: File) {
 }
 export async function logout() {
   await request("auth/logout", "POST");
-  window.location.assign("/");
 }

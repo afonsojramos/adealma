@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { Locale } from "../i18n/ui";
-import { entries, failure, logout, publish, read, save } from "./api";
+import { entries, failure, logout, previewUrl, publish, read, save } from "./api";
 import { PageForm, ProjectForm, SiteForm } from "./Fields";
 import {
   editProject,
@@ -74,12 +74,6 @@ function badge(item: Item) {
 function Preview({ saved, kind, close }: { saved: Saved; kind: Collection; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [locale, setLocale] = useState<Locale>(kind === "projects" ? "pt" : saved.item.locale);
-  const params = new URLSearchParams({
-    tipo: kind,
-    id: saved.item.id,
-    idioma: locale,
-    versao: saved._rev,
-  });
   useEffect(() => {
     ref.current?.showModal();
   }, []);
@@ -106,7 +100,7 @@ function Preview({ saved, kind, close }: { saved: Saved; kind: Collection; close
           Voltar à edição
         </button>
       </div>
-      <iframe title="Pré-visualização do rascunho" src={"/editar/prever?" + params.toString()} />
+      <iframe title="Pré-visualização do rascunho" src={previewUrl(kind, saved, locale)} />
     </dialog>
   );
 }
@@ -124,6 +118,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
   const [notice, setNotice] = useState("");
   const [preview, setPreview] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
+  const signedOut = useRef(false);
 
   async function run(task: () => Promise<void>) {
     setBusy(true);
@@ -169,7 +164,9 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
       return;
     }
     function warn(e: BeforeUnloadEvent) {
-      e.preventDefault();
+      if (!signedOut.current) {
+        e.preventDefault();
+      }
     }
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
@@ -325,7 +322,12 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
             disabled={busy}
             onClick={() => {
               if (canLeave()) {
-                void run(logout);
+                void run(async () => {
+                  await logout();
+                  // The user already confirmed leaving before signing out.
+                  signedOut.current = true;
+                  window.location.replace("/pt");
+                });
               }
             }}
           >
