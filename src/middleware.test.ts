@@ -62,3 +62,59 @@ describe("Editor dashboard", () => {
     expect(response.status).toBe(200);
   });
 });
+
+function browser() {
+  const jar = new Set<string>();
+  const cookies = {
+    set: vi.fn((name: string) => jar.add(name)),
+    has: (name: string) => jar.has(name),
+    delete: (name: string) => jar.delete(name),
+  };
+  return {
+    visit: (path: string, role?: number) =>
+      onRequest(
+        {
+          routePattern: path,
+          url: new URL(path, "https://adealma.pt"),
+          cookies,
+          locals: { user: role ? { role } : null },
+        },
+        async () => new Response(),
+      ),
+    cookies,
+  };
+}
+
+describe("Sign-in destination", () => {
+  it("returns administrators from EmDash sign-in to the editor exactly once", async () => {
+    const { visit, cookies } = browser();
+    await visit("/_emdash/admin/login?redirect=%2Feditar");
+    const landing = await visit("/_emdash/admin", 50);
+    expect(landing.headers.get("location")).toBe("/editar");
+    expect(cookies.set).toHaveBeenCalledWith(
+      expect.any(String),
+      "1",
+      expect.objectContaining({ httpOnly: true, secure: true, sameSite: "lax", maxAge: 900 }),
+    );
+    expect((await visit("/_emdash/admin", 50)).status).toBe(200);
+  });
+  it("clears an abandoned editor sign-in when starting a normal admin login", async () => {
+    const { visit } = browser();
+    await visit("/_emdash/admin/login?redirect=/editar");
+    await visit("/_emdash/admin/login?redirect=%2F_emdash%2Fadmin");
+    expect((await visit("/_emdash/admin", 50)).status).toBe(200);
+  });
+  it("keeps the editor destination after an OAuth retry", async () => {
+    const { visit } = browser();
+    await visit("/_emdash/admin/login?redirect=/editar");
+    await visit("/_emdash/admin/login?error=oauth_denied");
+    expect((await visit("/_emdash/admin/", 50)).headers.get("location")).toBe("/editar");
+  });
+  it("leaves other roles and destinations alone", async () => {
+    const { visit } = browser();
+    await visit("/_emdash/admin/login?redirect=/editar");
+    expect((await visit("/_emdash/admin", 30)).status).toBe(200);
+    await visit("/_emdash/admin/login?redirect=/about");
+    expect((await visit("/_emdash/admin", 50)).status).toBe(200);
+  });
+});
