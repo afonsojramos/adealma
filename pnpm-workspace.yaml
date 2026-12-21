@@ -17,3 +17,7 @@ allowBuilds:
 permissions:
   "@cloudflare/oxlint-config":
     skills: true
+# EmDash 0.32 bundles passkeys with email links. Keep the login page and
+# Security Settings in sync with the routes disabled in src/middleware.ts.
+patchedDependencies:
+  "@emdash-cms/admin@0.32.0": patches/emdash-admin.patch
