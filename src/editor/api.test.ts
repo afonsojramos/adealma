@@ -16,6 +16,7 @@ describe("EmDash requests", () => {
       .fn()
       .mockResolvedValueOnce(Response.json({ data: saved }))
       .mockResolvedValueOnce(Response.json({ data: { ...saved, _rev: "r2" } }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(Response.json({ data: {} }));
     vi.stubGlobal("fetch", mock);
     const data = { title: "Casa" };
@@ -36,7 +37,7 @@ describe("EmDash requests", () => {
       expect.objectContaining({ method: "PUT", body: JSON.stringify({ data, _rev: "r1" }) }),
     );
     expect(mock).toHaveBeenNthCalledWith(
-      3,
+      4,
       "/_emdash/api/content/pages/abc/publish?locale=pt",
       expect.objectContaining({ method: "POST", body: JSON.stringify({ _rev: "r2" }) }),
     );
@@ -47,10 +48,13 @@ describe("EmDash requests", () => {
     [409, "ENTRY_LOCKED", "Outra pessoa"],
     [403, "FORBIDDEN", "permissão"],
   ] as const)("surfaces %i %s without overwriting", async (status, code, text) => {
-    const mock = vi.fn().mockResolvedValue(Response.json({ error: { code } }, { status }));
+    const mock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValue(Response.json({ error: { code } }, { status }));
     vi.stubGlobal("fetch", mock);
     await expect(publish("pages", saved)).rejects.toThrow(text);
-    expect(mock).toHaveBeenCalledTimes(1);
+    expect(mock).toHaveBeenCalledTimes(2);
   });
   it("recovers on a later read without repeating a failed write", async () => {
     const mock = vi
@@ -100,4 +104,15 @@ it("never adopts a concurrent revision from a save response", async () => {
   vi.stubGlobal("fetch", mock);
   await expect(save("pages", saved, { title: "Outros" }, "")).rejects.toThrow("não corresponde");
   expect(mock).toHaveBeenCalledTimes(1);
+});
+
+it("checks the staged slug and revision before publishing", async () => {
+  const mock = vi.fn().mockResolvedValueOnce(new Response(null, { status: 409 }));
+  vi.stubGlobal("fetch", mock);
+  await expect(publish("pages", saved)).rejects.toThrow("endereço");
+  expect(mock).toHaveBeenCalledTimes(1);
+  expect(mock).toHaveBeenCalledWith(
+    "/editar/prever?tipo=pages&id=abc&idioma=pt&versao=r1&endereco=about&verificar=1",
+    expect.objectContaining({ cache: "no-store" }),
+  );
 });
