@@ -1,7 +1,6 @@
 // @ts-check
 import cloudflare from "@astrojs/cloudflare";
 import react from "@astrojs/react";
-import sitemap from "@astrojs/sitemap";
 import { d1, r2 } from "@emdash-cms/cloudflare";
 import { cloudflareEmail } from "@emdash-cms/cloudflare/plugins/cloudflare-email";
 import tailwindcss from "@tailwindcss/vite";
@@ -9,23 +8,12 @@ import { defineConfig } from "astro/config";
 import emdash from "emdash/astro";
 import { google } from "emdash/auth/providers/google";
 
-import projects from "./src/data/projects.json" with { type: "json" };
-
 const SITE_URL = "https://adealma.pt";
-
-// Server-rendered routes are invisible to @astrojs/sitemap, so every page is
-// listed explicitly. English is unprefixed, Portuguese sits under /pt.
-const paths = ["/", "/about", "/projects", ...projects.map((p) => `/projects/${p.slug}`)];
-const customPages = [
-  ...paths.map((path) => `${SITE_URL}${path}`),
-  ...paths.map((path) => `${SITE_URL}/pt${path === "/" ? "" : path}`),
-];
 
 // https://astro.build/config
 export default defineConfig({
   site: SITE_URL,
-  // One canonical form per page: without this both /about and /about/ resolve
-  // and the sitemap advertises both.
+  // Match the canonical links and the sitemap on routes such as /about.
   trailingSlash: "never",
   // Shortcut to the EmDash admin, which lives under the reserved /_emdash
   // prefix that the integration injects.
@@ -37,7 +25,6 @@ export default defineConfig({
   },
   integrations: [
     react(),
-    sitemap({ customPages }),
     // D1 holds the content, R2 the media.
     emdash({
       siteUrl: SITE_URL,

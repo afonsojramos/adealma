@@ -1,3 +1,4 @@
+import { getLiveCollection } from "astro:content";
 import { getEmDashCollection, getEmDashEntry } from "emdash";
 
 import copyEn from "./data/copy/en.json";
@@ -5,6 +6,7 @@ import projectsEn from "./data/copy/projects.en.json";
 import projectsPt from "./data/copy/projects.pt.json";
 import copyPt from "./data/copy/pt.json";
 import projectsData from "./data/projects.json";
+import { media } from "./editor/model";
 import type { Locale } from "./i18n/ui";
 
 /**
@@ -182,13 +184,17 @@ async function loadCopy(locale: Locale): Promise<SiteCopy> {
       ...site.entry.data,
       about_title: about.title,
       about_description: about.paragraphs.map((row) => row.text),
-      about_images: about.images ?? [],
+      about_images: (about.images ?? []).map(resolveSlide),
       projects_title: projectsPage.title,
       projects_description: projectsPage.paragraphs.map((row) => row.text),
     };
   } catch {
     return bundledCopy[locale];
   }
+}
+
+function resolveSlide(slide: ProjectImage) {
+  return { ...slide, image: media.parse(slide.image) };
 }
 
 function getProjectEntries(locals: App.Locals, locale: Locale): Promise<Array<ProjectEntry>> {
@@ -199,22 +205,26 @@ function getProjectEntries(locals: App.Locals, locale: Locale): Promise<Array<Pr
 
 async function loadProjects(locale: Locale): Promise<Array<ProjectEntry>> {
   try {
-    const { entries } = await getEmDashCollection<"projects", ProjectRow>("projects", {
+    const { entries, error } = await getEmDashCollection<"projects", ProjectRow>("projects", {
       locale: PROJECT_LOCALE,
       status: "published",
     });
+    if (error || !entries) {
+      throw new Error("Failed to load projects", { cause: error });
+    }
     const projects = entries
       .map(({ data }) => data)
       .filter(hasKnownStatus)
       .map(({ end_date, sale_status, description_en, description_pt, ...data }) => ({
         ...data,
+        images: data.images.map(resolveSlide),
+        banner: media.parse(data.banner),
+        preview: media.parse(data.preview),
         endDate: end_date,
         status: sale_status,
         description: locale === "pt" ? description_pt : description_en,
       }));
-    if (projects.length > 0) {
-      return projects;
-    }
+    return projects;
   } catch {
     // Fall through to the copy that shipped with the build.
   }
@@ -235,4 +245,37 @@ export async function getProjectDescription(
 ): Promise<string> {
   const entries = await getProjectEntries(locals, locale);
   return entries.find((entry) => entry.slug === slug)?.description ?? "";
+}
+
+// Skip EmDash's editor overlays here. A sitemap must never contain a staged slug.
+export async function getPublishedSlugs(): Promise<Array<string>> {
+  const { entries, error } = await getLiveCollection("_emdash", {
+    type: "projects",
+    locale: PROJECT_LOCALE,
+    status: "published",
+  });
+  if (error || !entries) {
+    throw new Error("Failed to load projects", { cause: error });
+  }
+  return entries
+    .filter(({ data }) => typeof data.sale_status === "string" && isProjectStatus(data.sale_status))
+    .map(({ data }) => {
+      if (typeof data.slug !== "string") {
+        throw new Error("Missing published slug");
+      }
+      return data.slug;
+    });
+}
+
+// Only the authenticated preview route primes these request-local reads.
+// Render the actual site components with one saved revision overlaid.
+export function previewCopy(locals: App.Locals, locale: Locale, copy: SiteCopy) {
+  const cache = locals as Cache;
+  cache.copy ??= new Map();
+  cache.copy.set(locale, Promise.resolve(copy));
+}
+export function previewProject(locals: App.Locals, locale: Locale, project: ProjectEntry) {
+  const cache = locals as Cache;
+  cache.projects ??= new Map();
+  cache.projects.set(locale, Promise.resolve([project]));
 }

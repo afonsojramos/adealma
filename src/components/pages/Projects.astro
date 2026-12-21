@@ -33,12 +33,17 @@ const years = [...byYear.keys()].toSorted((a, b) => b - a);
 <MainLayout title={copy.projects_title} description={copy.description} locale={locale}>
   <Navbar locale={locale} title={copy.projects_title} background />
 
-  <main class="inline-block w-full rounded-lg pt-32">
+  <main
+    class="inline-block w-full rounded-lg pt-32"
+    data-paragraph-count={copy.projects_description.length}
+  >
     <a href={localePath(locale)}>
       <Arrow class="absolute left-8 hidden h-6 lg:block" />
     </a>
     <div class="mb-12 break-normal px-8 text-xl leading-[28px] md:pr-32 md:text-2xl md:leading-[30px] lg:pr-64 lg:pl-24 xl:pr-96 xl:pl-48 xl:text-3xl xl:leading-[40px] 2xl:pr-[35rem]">
-      <p class="mb-2">{copy.projects_description[0]}</p>
+      {copy.projects_description.map((paragraph) => (
+        <p class="mb-2">{paragraph}</p>
+      ))}
     </div>
 
     <table class="w-screen table-fixed border-spacing-2 text-left" data-projects>

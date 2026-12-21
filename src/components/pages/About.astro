@@ -12,17 +12,27 @@ interface Props {
 
 const { locale } = Astro.props;
 const copy = await getCopy(Astro.locals, locale);
+const [intro, ...paragraphs] = copy.about_description;
 const body =
   "mb-12 break-normal px-8 text-xl leading-[28px] md:pr-32 md:text-2xl md:leading-[30px] lg:pl-24 lg:pr-64 xl:pl-48 xl:pr-96 xl:text-3xl xl:leading-[40px] 2xl:pr-[35rem]";
 ---
 
-<MainLayout title={copy.about_title} description={copy.about_description[0]} locale={locale}>
+<MainLayout title={copy.about_title} description={intro} locale={locale}>
   <Navbar locale={locale} title={copy.about_title} background />
 
-  <main class="inline-block w-full rounded-lg pt-32">
-    <div class={body}>{copy.about_description[0]}</div>
+  <main
+    class="inline-block w-full rounded-lg pt-32"
+    data-paragraph-count={copy.about_description.length}
+  >
+    {intro !== undefined && <p class={body}>{intro}</p>}
     <Carousel images={copy.about_images} />
-    <div class:list={[body, "pt-16"]}>{copy.about_description[1]}</div>
+    {paragraphs.length > 0 && (
+      <div class:list={[body, "space-y-2 pt-16"]}>
+        {paragraphs.map((paragraph) => (
+          <p>{paragraph}</p>
+        ))}
+      </div>
+    )}
   </main>
   <Footer locale={locale} about />
 </MainLayout>
