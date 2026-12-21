@@ -55,12 +55,6 @@ export default defineConfig({
       // address. Activate under Admin > Extensions, then pick it under
       // Settings > Email.
       plugins: [
-        // Upstream typing gap: the plugin returns
-        // PluginDescriptor<CloudflareEmailConfig>, while `plugins` takes
-        // PluginDescriptor<Record<string, unknown>>, and an interface without
-        // an index signature does not satisfy that. The runtime shape is
-        // correct; this line starts failing once EmDash widens the type.
-        // @ts-expect-error -- see above
         cloudflareEmail({
           from: { email: "no-reply@mail.adealma.pt", name: "A de Alma" },
           replyTo: "formulaobliqua@gmail.com",
