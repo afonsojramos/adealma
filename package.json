@@ -18,13 +18,13 @@
   },
   "dependencies": {
     "@astrojs/check": "^0.9.10",
-    "@astrojs/cloudflare": "^14.2.0",
-    "@astrojs/react": "^6.0.2",
+    "@astrojs/cloudflare": "^14.4.11",
+    "@astrojs/react": "^7.1.10",
     "@astrojs/sitemap": "^3.7.3",
-    "@emdash-cms/cloudflare": "^0.32.0",
+    "@emdash-cms/cloudflare": "^1.8.0",
     "@tailwindcss/vite": "^4.3.3",
-    "astro": "^7.2.0",
-    "emdash": "^0.32.0",
+    "astro": "^7.5.2",
+    "emdash": "^1.8.0",
     "react": "^19.0.8",
     "react-dom": "^19.0.8",
     "sharp": "^0.35.3",
@@ -36,13 +36,13 @@
   "devDependencies": {
     "@astrojs/compiler-rs": "0.6.0",
     "@cloudflare/oxlint-config": "0.3.0",
-    "@cloudflare/workers-types": "^5.20260715.1",
-    "@types/react": "^19.2.18",
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.2.4",
     "vite-plus": "catalog:",
-    "wrangler": "^4.120.0"
+    "wrangler": "^4.176.0"
   },
-  "packageManager": "pnpm@12.29.0",
+  "packageManager": "pnpm@12.30.1",
   "engines": {
     "node": ">=24"
   }

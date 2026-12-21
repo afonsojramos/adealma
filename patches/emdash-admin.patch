@@ -1,7 +1,7 @@
-diff --git a/dist/index.js b/dist/index.js
---- a/dist/index.js
-+++ b/dist/index.js
-@@ -21619,9 +21619,6 @@
+diff --git a/dist/App-CzCTTtxf.js b/dist/App-CzCTTtxf.js
+--- a/dist/App-CzCTTtxf.js
++++ b/dist/App-CzCTTtxf.js
+@@ -67174,9 +67174,6 @@
  			window.history.replaceState({}, "", window.location.pathname);
  		}
  	}, []);
@@ -9,15 +9,26 @@ diff --git a/dist/index.js b/dist/index.js
 -		window.location.href = safeRedirectUrl;
 -	};
  	const buttonProviders = authProviderList.filter((p) => p.LoginButton);
+ 	const activeProviderEntry = activeProvider ? authProviderList.find((p) => p.id === activeProvider) : void 0;
+ 	let helpText;
+@@ -67191,10 +67188,6 @@
+ 		id: "eHQxL1",
+ 		message: "Continue with {0}.",
+ 		values: { 0: activeProviderEntry.label }
+-	});
+-	else helpText = _t2({
+-		id: "+ET/av",
+-		message: "Use your registered passkey to sign in securely."
+ 	});
  	if (authModeLoading || authInfo?.authMode && authInfo.authMode !== "passkey") return /* @__PURE__ */ jsx("div", {
  		className: "min-h-screen flex items-center justify-center bg-kumo-base p-4",
-@@ -21670,31 +21667,6 @@
+@@ -67243,31 +67236,6 @@
  						method === "passkey" && !activeProvider && /* @__PURE__ */ jsxs("div", {
  							className: "space-y-6",
  							children: [
 -								/* @__PURE__ */ jsx(PasskeyLogin, {
--									optionsEndpoint: "/_emdash/api/auth/passkey/options",
--									verifyEndpoint: "/_emdash/api/auth/passkey/verify",
+-									optionsEndpoint: PASSKEY_OPTIONS_PATH,
+-									verifyEndpoint: PASSKEY_VERIFY_PATH,
 -									onSuccess: handleSuccess,
 -									buttonText: _t2({
 -										id: "QjsOMP",
@@ -43,35 +54,24 @@ diff --git a/dist/index.js b/dist/index.js
  								buttonProviders.length > 0 && /* @__PURE__ */ jsx("div", {
  									className: `grid gap-3 ${buttonProviders.length === 1 ? "grid-cols-1" : "grid-cols-2"}`,
  									children: buttonProviders.map((provider) => {
-@@ -21740,17 +21712,14 @@
+@@ -67313,7 +67281,7 @@
  						method === "magic-link" && /* @__PURE__ */ jsx(MagicLinkForm, { onBack: () => setMethod("passkey") })
  					]
  				}),
 -				/* @__PURE__ */ jsx("p", {
-+				(method === "magic-link" || activeProvider) && /* @__PURE__ */ jsx("p", {
++				helpText && /* @__PURE__ */ jsx("p", {
  					className: "text-center mt-6 text-sm text-kumo-subtle",
- 					children: method === "magic-link" ? _t2({
- 						id: "pv+wH3",
- 						message: "We'll send you a link to sign in without a password."
--					}) : activeProvider ? _t2({
-+					}) : _t2({
- 						id: "TZGT4o",
- 						message: "Enter your handle to sign in."
--					}) : _t2({
--						id: "+ET/av",
--						message: "Use your registered passkey to sign in securely."
- 					})
+ 					children: helpText
  				}),
- 				authInfo?.signupEnabled && /* @__PURE__ */ jsx("p", {
-@@ -33058,7 +33027,6 @@
+@@ -83620,7 +83588,6 @@
  	const { _: _t } = useLingui();
  	const queryClient = useQueryClient();
  	const toastManager = useKumoToastManager();
--	const [isAdding, setIsAdding] = React$1.useState(false);
+-	const [isAdding, setIsAdding] = React$1.useState(addPasskey);
  	const { data: manifest, isLoading: manifestLoading } = useQuery({
  		queryKey: ["manifest"],
  		queryFn: fetchManifest
-@@ -33134,18 +33102,6 @@
+@@ -83696,18 +83663,6 @@
  	const handleDelete = async (id) => {
  		await deleteMutation.mutateAsync(id);
  	};
@@ -90,18 +90,18 @@ diff --git a/dist/index.js b/dist/index.js
  	const title = _t({
  		id: "zro6wS",
  		message: "Security Settings"
-@@ -33209,10 +33165,6 @@
+@@ -83770,10 +83725,6 @@
+ 				title: _t({
  					id: "UZKLEA",
  					message: "Passkeys"
- 				}),
+-				}),
 -				description: _t({
 -					id: "2gqSxq",
 -					message: "Passkeys are a secure, passwordless way to sign in to your account. You can register multiple passkeys for different devices."
--				}),
+ 				}),
  				contentClassName: passkeys && passkeys.length > 0 ? void 0 : "border-2 border-dashed border-kumo-subtle/60",
  				children: /* @__PURE__ */ jsx(SettingRow, {
- 					className: "p-0",
-@@ -33230,51 +33182,6 @@
+@@ -83792,65 +83743,6 @@
  						})
  					})
  				})
@@ -112,36 +112,50 @@ diff --git a/dist/index.js b/dist/index.js
 -				}),
 -				children: /* @__PURE__ */ jsx(SettingRow, { children: isAdding ? /* @__PURE__ */ jsxs("div", {
 -					className: "grid gap-4",
--					children: [/* @__PURE__ */ jsx("div", {
--						className: "flex justify-end",
--						children: /* @__PURE__ */ jsx(Button, {
--							variant: "ghost",
--							size: "sm",
--							onClick: () => setIsAdding(false),
--							children: _t({
--								id: "dEgA5A",
--								message: "Cancel"
+-					children: [
+-						addPasskey && /* @__PURE__ */ jsx(Banner, {
+-							title: _t({
+-								id: "STGb3x",
+-								message: "Add a passkey for {0}",
+-								values: { 0: window.location.host }
+-							}),
+-							description: _t({
+-								id: "0TcyE0",
+-								message: "Passkeys only work at the address where they were created. Add one here so you can sign in at this address next time."
+-							})
+-						}),
+-						/* @__PURE__ */ jsx("div", {
+-							className: "flex justify-end",
+-							children: /* @__PURE__ */ jsx(Button, {
+-								variant: "ghost",
+-								size: "sm",
+-								onClick: () => setIsAdding(false),
+-								children: _t({
+-									id: "dEgA5A",
+-									message: "Cancel"
+-								})
+-							})
+-						}),
+-						/* @__PURE__ */ jsx(PasskeyRegistration, {
+-							optionsEndpoint: PASSKEY_REGISTER_OPTIONS_PATH,
+-							verifyEndpoint: PASSKEY_REGISTER_VERIFY_PATH,
+-							onSuccess: handleAddSuccess,
+-							onError: (registrationError) => toastManager.add({
+-								title: _t({
+-									id: "3UcvlX",
+-									message: "Failed to add passkey"
+-								}),
+-								description: registrationError.message,
+-								variant: "error",
+-								timeout: 3e3
+-							}),
+-							showNameInput: true,
+-							buttonText: _t({
+-								id: "0QF2SD",
+-								message: "Register Passkey"
 -							})
 -						})
--					}), /* @__PURE__ */ jsx(PasskeyRegistration, {
--						optionsEndpoint: "/_emdash/api/auth/passkey/register/options",
--						verifyEndpoint: "/_emdash/api/auth/passkey/register/verify",
--						onSuccess: handleAddSuccess,
--						onError: (registrationError) => toastManager.add({
--							title: _t({
--								id: "3UcvlX",
--								message: "Failed to add passkey"
--							}),
--							description: registrationError.message,
--							variant: "error",
--							timeout: 3e3
--						}),
--						showNameInput: true,
--						buttonText: _t({
--							id: "0QF2SD",
--							message: "Register Passkey"
--						})
--					})]
+-					]
 -				}) : /* @__PURE__ */ jsx(Button, {
 -					onClick: () => setIsAdding(true),
 -					icon: /* @__PURE__ */ jsx(Plus, {}),
