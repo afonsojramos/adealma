@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   editProject,
+  groupPages,
   saveLocalDraft,
   media,
   projectData,
@@ -94,4 +95,27 @@ it("keeps both edits when two tabs resume one browser draft", () => {
   expect([...rows.keys()]).toEqual([secondKey, thirdKey]);
   expect(rows.get(secondKey)).toContain('"B"');
   expect(rows.get(thirdKey)).toContain('"C"');
+});
+
+it("groups the six translations into three pages by collection and slug", () => {
+  const items = ["en", "pt"].flatMap((locale) =>
+    ["about", "projects", "site-copy"].map((slug) =>
+      itemSchema.parse({ slug, locale, id: slug + "-" + locale, status: "published", data: {} }),
+    ),
+  );
+  const pages = groupPages(
+    items.filter((i) => i.slug !== "site-copy"),
+    items.filter((i) => i.slug === "site-copy"),
+  );
+  expect(pages.map((page) => [page.pt?.id, page.en?.id])).toEqual([
+    ["site-copy-pt", "site-copy-en"],
+    ["projects-pt", "projects-en"],
+    ["about-pt", "about-en"],
+  ]);
+  const incomplete = groupPages(
+    items.filter((i) => i.locale === "pt"),
+    [],
+  );
+  expect(incomplete[2].en).toBeUndefined();
+  expect(incomplete[0].pt).toBeUndefined();
 });
