@@ -5,6 +5,7 @@ import Project from "../../components/pages/Project.astro";
 import Projects from "../../components/pages/Projects.astro";
 import { getCopy, previewProject, previewCopy } from "../../content";
 import {
+  savedSchema,
   projectFields,
   siteFields,
   pageFields,
@@ -46,7 +47,14 @@ const result = await emdash.handleContentGet(
 if (!result.success) {
   return missing();
 }
-const { item } = result.data;
+const snapshot = savedSchema.safeParse(result.data);
+if (!snapshot.success || snapshot.data._rev !== params.get("versao")) {
+  return new Response(
+    "A versão guardada mudou ou está indisponível. Volte à lista e abra o rascunho novamente.",
+    { status: 409, headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" } },
+  );
+}
+const { item } = snapshot.data;
 if (item.id !== id || (collection !== "projects" && item.locale !== locale)) {
   return missing();
 }

@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { entries, failure, publish, save, uploadPhoto } from "./api";
+import { entries, failure, publish, read, save, uploadPhoto } from "./api";
 import type { Saved } from "./model";
 
 const saved: Saved = {
-  item: { id: "abc", locale: "pt", slug: "about", status: "published", data: {} },
+  item: { id: "abc", locale: "pt", slug: "about", status: "published", data: { title: "Casa" } },
   _rev: "r1",
 };
 afterEach(() => {
@@ -81,4 +81,23 @@ describe("EmDash requests", () => {
       spy.mockRestore();
     }
   });
+});
+
+it("rejects a pending draft when EmDash returns only live fields", async () => {
+  const item = { ...saved.item, draftRevisionId: "pending" };
+  const mock = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ data: { ...saved, item } }))
+    .mockResolvedValueOnce(
+      Response.json({ data: { ...saved, item: { ...item, liveData: { title: "old" } } } }),
+    );
+  vi.stubGlobal("fetch", mock);
+  await expect(read("pages", item)).rejects.toThrow();
+  expect((await read("pages", item)).item.data.title).toBe("Casa");
+});
+it("never adopts a concurrent revision from a save response", async () => {
+  const mock = vi.fn().mockResolvedValueOnce(Response.json({ data: saved }));
+  vi.stubGlobal("fetch", mock);
+  await expect(save("pages", saved, { title: "Outros" }, "")).rejects.toThrow("não corresponde");
+  expect(mock).toHaveBeenCalledTimes(1);
 });

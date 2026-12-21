@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   editProject,
+  saveLocalDraft,
   media,
   projectData,
   projectFields,
@@ -78,4 +79,19 @@ describe("Project editing", () => {
       expect(projectProblem({ ...house, ...change })).not.toBe("");
     }
   });
+});
+
+it("keeps both edits when two tabs resume one browser draft", () => {
+  const rows = new Map<string, string>();
+  const storage = {
+    setItem: (k: string, v: string) => rows.set(k, v),
+    removeItem: (k: string) => rows.delete(k),
+  };
+  const firstKey = saveLocalDraft(storage, "p:", house);
+  const secondKey = saveLocalDraft(storage, "p:", { ...house, title: "B" }, firstKey);
+  const thirdKey = saveLocalDraft(storage, "p:", { ...house, title: "C" }, firstKey);
+  storage.removeItem(firstKey);
+  expect([...rows.keys()]).toEqual([secondKey, thirdKey]);
+  expect(rows.get(secondKey)).toContain('"B"');
+  expect(rows.get(thirdKey)).toContain('"C"');
 });

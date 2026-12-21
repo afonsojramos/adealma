@@ -181,7 +181,7 @@ dialog button[aria-pressed="true"]:hover {
 .row.page:first-of-type {
   border-top: 1px solid var(--line);
 }
-.row span:last-child:not(.name span) {
+button.row > span:last-child {
   justify-self: end;
 }
 .labels {

@@ -6,8 +6,8 @@ import projectsEn from "./data/copy/projects.en.json";
 import projectsPt from "./data/copy/projects.pt.json";
 import copyPt from "./data/copy/pt.json";
 import projectsData from "./data/projects.json";
-import { media } from "./editor/model";
 import type { Locale } from "./i18n/ui";
+import { publicGallery, projectMedia } from "./public-media";
 
 /**
  * An image stored in EmDash. `src` points at the media route, which streams
@@ -184,17 +184,13 @@ async function loadCopy(locale: Locale): Promise<SiteCopy> {
       ...site.entry.data,
       about_title: about.title,
       about_description: about.paragraphs.map((row) => row.text),
-      about_images: (about.images ?? []).map(resolveSlide),
+      about_images: publicGallery(about.images),
       projects_title: projectsPage.title,
       projects_description: projectsPage.paragraphs.map((row) => row.text),
     };
   } catch {
     return bundledCopy[locale];
   }
-}
-
-function resolveSlide(slide: ProjectImage) {
-  return { ...slide, image: media.parse(slide.image) };
 }
 
 function getProjectEntries(locals: App.Locals, locale: Locale): Promise<Array<ProjectEntry>> {
@@ -217,9 +213,7 @@ async function loadProjects(locale: Locale): Promise<Array<ProjectEntry>> {
       .filter(hasKnownStatus)
       .map(({ end_date, sale_status, description_en, description_pt, ...data }) => ({
         ...data,
-        images: data.images.map(resolveSlide),
-        banner: media.parse(data.banner),
-        preview: media.parse(data.preview),
+        ...projectMedia(data),
         endDate: end_date,
         status: sale_status,
         description: locale === "pt" ? description_pt : description_en,
