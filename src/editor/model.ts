@@ -156,14 +156,23 @@ export function projectProblem(data: ProjectFields) {
   return "";
 }
 
-export function pageTitle(slug: string | null) {
-  if (slug === "site-copy") {
-    return "Início e identidade";
-  }
-  if (slug === "about") {
-    return "Sobre";
-  }
-  return "Introdução aos projetos";
+const pageDefinitions = [
+  { slug: "site-copy", kind: "site_copy", title: "Início e identidade" },
+  { slug: "projects", kind: "pages", title: "Introdução aos projetos" },
+  { slug: "about", kind: "pages", title: "Sobre" },
+] as const;
+
+// A page has a stable place in the list even when one translation is missing.
+// Never open the other language as a fallback for an edit.
+export function groupPages(articles: Array<Item>, site: Array<Item>) {
+  return pageDefinitions.map((page) => {
+    const items = page.kind === "site_copy" ? site : articles;
+    return {
+      ...page,
+      pt: items.find((item) => item.slug === page.slug && item.locale === "pt"),
+      en: items.find((item) => item.slug === page.slug && item.locale === "en"),
+    };
+  });
 }
 
 // Each key names one immutable snapshot. Two tabs can retire their common

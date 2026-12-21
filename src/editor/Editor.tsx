@@ -7,7 +7,7 @@ import {
   editProject,
   saveLocalDraft,
   pageFields,
-  pageTitle,
+  groupPages,
   projectData,
   projectFields,
   projectProblem,
@@ -71,6 +71,33 @@ function badge(item: Item) {
   }
   return item.draftRevisionId ? <small>Alterações por publicar</small> : null;
 }
+function LanguageToggle({
+  locale,
+  select,
+  disabled = false,
+  missing,
+}: {
+  locale: Locale;
+  select: (locale: Locale) => void;
+  disabled?: boolean;
+  missing?: Locale;
+}) {
+  return (
+    <div className="languages" role="group" aria-label="Idioma">
+      {(["pt", "en"] as const).map((option) => (
+        <button
+          type="button"
+          key={option}
+          disabled={disabled || missing === option}
+          aria-pressed={option === locale}
+          onClick={() => select(option)}
+        >
+          {language(option)}
+        </button>
+      ))}
+    </div>
+  );
+}
 function Preview({ saved, kind, close }: { saved: Saved; kind: Collection; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [locale, setLocale] = useState<Locale>(kind === "projects" ? "pt" : saved.item.locale);
@@ -81,18 +108,7 @@ function Preview({ saved, kind, close }: { saved: Saved; kind: Collection; close
     <dialog ref={ref} aria-label="Pré-visualização" onClose={close}>
       <div className="bar">
         {kind === "projects" ? (
-          <div className="tools">
-            {(["pt", "en"] as const).map((l) => (
-              <button
-                type="button"
-                key={l}
-                aria-pressed={l === locale}
-                onClick={() => setLocale(l)}
-              >
-                {language(l)}
-              </button>
-            ))}
-          </div>
+          <LanguageToggle locale={locale} select={setLocale} />
         ) : (
           <span>{language(locale)}</span>
         )}
@@ -109,7 +125,8 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
   const prefix = "adealma:projeto:" + userId + ":";
   const [tab, setTab] = useState<"Projetos" | "Páginas">("Projetos");
   const [projects, setProjects] = useState<Array<Item>>([]);
-  const [pages, setPages] = useState<Array<Item>>([]);
+  const [pages, setPages] = useState<ReturnType<typeof groupPages>>([]);
+  const [pageLocale, setPageLocale] = useState<Locale>("pt");
   const [locals, setLocals] = useState<Array<LocalDraft>>([]);
   const [form, setForm] = useState<Editing | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -138,18 +155,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
         ([list, articles, site]) => {
           setLocals(localDrafts(prefix));
           setProjects(list);
-          setPages(
-            [
-              ...articles.filter((i) => i.slug === "about" || i.slug === "projects"),
-              ...site.filter((i) => i.slug === "site-copy"),
-            ].toSorted((a, b) =>
-              a.locale === b.locale
-                ? pageTitle(a.slug).localeCompare(pageTitle(b.slug), "pt")
-                : a.locale === "pt"
-                  ? -1
-                  : 1,
-            ),
-          );
+          setPages(groupPages(articles, site));
         },
       ),
     [prefix],
@@ -173,6 +179,9 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
   }, [dirty, busy]);
   function show(next: Editing | null) {
     setForm(next);
+    if (next?.saved && next.kind !== "projects") {
+      setPageLocale(next.saved.item.locale);
+    }
     setDirty(false);
     setError("");
     setNotice("");
@@ -188,6 +197,13 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
   function open(kind: Collection, item: Item) {
     void run(async () => {
       const saved = await read(kind, item);
+      if (
+        saved.item.locale !== item.locale ||
+        saved.item.id !== item.id ||
+        (kind !== "projects" && saved.item.slug !== item.slug)
+      ) {
+        throw new Error("Não foi possível abrir esta versão. Volte à lista e tente novamente.");
+      }
       const fields = saved.item.data;
       if (kind === "projects") {
         show({ kind, saved, data: editProject(projectFields.parse(fields)) });
@@ -247,7 +263,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
       !window.confirm(
         current.kind === "projects"
           ? "Publicar este projeto em português e inglês?"
-          : "Publicar as alterações nesta língua?",
+          : "Publicar as alterações em " + language(pageLocale).toLowerCase() + "?",
       )
     ) {
       return;
@@ -294,10 +310,21 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
       )}
     </div>
   );
-  const title =
-    form?.kind === "projects"
-      ? form.data.title || "Novo projeto"
-      : pageTitle(form?.saved?.item.slug ?? null);
+  const page =
+    form && form.kind !== "projects"
+      ? pages.find((p) => p.slug === form.saved?.item.slug)
+      : undefined;
+  const title = form?.kind === "projects" ? form.data.title || "Novo projeto" : page?.title;
+  function switchPage(locale: Locale) {
+    const item = page?.[locale];
+    if (!page || !item || locale === pageLocale) {
+      return;
+    }
+    if (dirty && !window.confirm("Mudar de idioma e perder as alterações por guardar?")) {
+      return;
+    }
+    open(page.kind, item);
+  }
   const pending =
     dirty ||
     !form?.saved ||
@@ -352,7 +379,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                   </button>
                 ))}
               </h1>
-              {tab === "Projetos" && (
+              {tab === "Projetos" ? (
                 <button
                   type="button"
                   className="primary"
@@ -367,6 +394,8 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                 >
                   + Novo projeto
                 </button>
+              ) : (
+                <LanguageToggle locale={pageLocale} select={setPageLocale} disabled={busy} />
               )}
             </div>
             {message}
@@ -433,42 +462,57 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                 )}
               </>
             ) : (
-              pages.map((item) => (
-                <button
-                  type="button"
-                  className="row page"
-                  key={item.id}
-                  disabled={busy}
-                  onClick={() => open(item.slug === "site-copy" ? "site_copy" : "pages", item)}
-                >
-                  <span>
-                    {pageTitle(item.slug)}
-                    {badge(item)}
-                  </span>
-                  <span>{language(item.locale)}</span>
-                  <span aria-hidden="true">→</span>
-                </button>
-              ))
+              pages.map((entry) => {
+                const item = entry[pageLocale];
+                return (
+                  <button
+                    type="button"
+                    className="row page"
+                    key={entry.slug}
+                    disabled={busy || !item}
+                    onClick={() => {
+                      if (item) {
+                        open(entry.kind, item);
+                      }
+                    }}
+                  >
+                    <span>
+                      {entry.title}
+                      {item ? badge(item) : <small>Tradução indisponível</small>}
+                    </span>
+                    <span aria-hidden="true">→</span>
+                  </button>
+                );
+              })
             )}
           </>
         ) : (
           <>
-            <button type="button" className="plain back" disabled={busy} onClick={back}>
-              ← {tab}
-            </button>
+            <div className="bar back">
+              <button type="button" className="plain" disabled={busy} onClick={back}>
+                ← {tab}
+              </button>
+              {page && (
+                <LanguageToggle
+                  locale={pageLocale}
+                  select={switchPage}
+                  disabled={busy}
+                  missing={!page.en ? "en" : !page.pt ? "pt" : undefined}
+                />
+              )}
+            </div>
             <h1 tabIndex={-1} ref={heading}>
               {title}
             </h1>
             {form.saved && (
               <p>
-                {form.kind !== "projects" && language(form.saved.item.locale) + " · "}
                 {form.saved.item.status === "published" ? "Publicado" : "Rascunho"}
                 {form.saved.item.draftRevisionId && form.saved.item.status === "published"
                   ? " · Alterações por publicar"
                   : ""}
               </p>
             )}
-            <fieldset disabled={busy}>
+            <fieldset key={form.kind === "projects" ? "projects" : pageLocale} disabled={busy}>
               {form.kind === "projects" ? (
                 <ProjectForm
                   data={form.data}
