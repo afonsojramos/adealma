@@ -10,23 +10,50 @@ const disabledRoutes = new Set([
   "/_emdash/api/auth/passkey/register/verify",
 ]);
 
+const dashboard = "/_emdash/admin";
+const returnToEditor = "adealma-editor-return";
+
 export function onRequest(
   {
     routePattern,
     url,
     locals,
-  }: Pick<APIContext, "routePattern"> & { url?: URL; locals?: { user?: { role: number } | null } },
+    cookies,
+  }: Pick<APIContext, "routePattern"> & {
+    url?: URL;
+    cookies?: Pick<APIContext["cookies"], "set" | "has" | "delete">;
+    locals?: { user?: { role: number } | null };
+  },
   next: MiddlewareNext,
 ) {
-  // Both Google and email sign-in finish at the EmDash dashboard.
-  if (
-    (url?.pathname === "/_emdash/admin" || url?.pathname === "/_emdash/admin/") &&
-    locals?.user?.role === 40
-  ) {
-    return new Response(null, {
-      status: 302,
-      headers: { Location: "/editar", "Cache-Control": "private, no-store" },
-    });
+  // EmDash's Google callback and email confirmation can both land on the
+  // dashboard regardless of the login URL. Remember only the editor choice.
+  const path = url?.pathname;
+  const role = locals?.user?.role;
+  if (cookies && url && path === dashboard + "/login" && !role) {
+    if (url.searchParams.get("redirect") === "/editar") {
+      cookies.set(returnToEditor, "1", {
+        path: dashboard,
+        httpOnly: true,
+        secure: url.protocol === "https:",
+        sameSite: "lax",
+        maxAge: 900,
+      });
+    } else if (!url.searchParams.has("error") && cookies.has(returnToEditor)) {
+      cookies.delete(returnToEditor, { path: dashboard });
+    }
+  }
+  if (role && (path === dashboard || path === dashboard + "/")) {
+    const requested = cookies?.has(returnToEditor);
+    if (cookies && requested) {
+      cookies.delete(returnToEditor, { path: dashboard });
+    }
+    if (role === 40 || (role >= 50 && requested)) {
+      return new Response(null, {
+        status: 302,
+        headers: { Location: "/editar", "Cache-Control": "private, no-store" },
+      });
+    }
   }
   if (disabledRoutes.has(routePattern)) {
     return Response.json(
