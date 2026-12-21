@@ -1,0 +1,32 @@
+---
+import Editor from "../../editor/Editor";
+
+import "../../editor/editor.css";
+const { user } = Astro.locals;
+Astro.response.headers.set("Cache-Control", "private, no-store");
+Astro.response.headers.set("X-Robots-Tag", "noindex, nofollow");
+if (!user) {
+  Astro.cookies.set("emdash-locale", "pt-PT", {
+    path: "/_emdash",
+    sameSite: "lax",
+    secure: Astro.url.protocol === "https:",
+  });
+  return Astro.redirect("/_emdash/admin/login?redirect=/editar");
+}
+if (user.role < 40) {
+  return new Response("Acesso reservado à equipa de edição.", { status: 403 });
+}
+---
+
+<!doctype html>
+<html lang="pt-PT">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Editar o site · a de alma</title>
+    <link rel="icon" href="/favicon.ico" />
+  </head>
+  <body>
+    <Editor client:load admin={user.role >= 50} userId={user.id} />
+  </body>
+</html>

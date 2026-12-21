@@ -1,0 +1,520 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import type { Locale } from "../i18n/ui";
+import { entries, failure, logout, publish, read, save } from "./api";
+import { PageForm, ProjectForm, SiteForm } from "./Fields";
+import {
+  editProject,
+  pageFields,
+  pageTitle,
+  projectData,
+  projectFields,
+  projectProblem,
+  projectSlug,
+  siteFields,
+  states,
+} from "./model";
+import type { Collection, Item, PageFields, ProjectFields, Saved, SiteFields } from "./model";
+
+type Form =
+  | { kind: "projects"; data: ProjectFields }
+  | { kind: "pages"; data: PageFields }
+  | { kind: "site_copy"; data: SiteFields };
+type Editing = Form & { saved: Saved | null; localKey?: string };
+type LocalDraft = { key: string; data: ProjectFields };
+
+function localDrafts(prefix: string) {
+  const drafts: Array<LocalDraft> = [];
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith(prefix)) {
+        continue;
+      }
+      try {
+        const data = projectFields.parse(JSON.parse(localStorage.getItem(key) ?? "null"));
+        drafts.push({ key, data });
+      } catch {
+        /* Ignore unreadable entries without deleting them. */
+      }
+    }
+  } catch {
+    /* Cloud editing still works with browser storage disabled. */
+  }
+  return drafts;
+}
+function validate(form: Form) {
+  const { kind, data } = form;
+  if (kind === "projects") {
+    return projectProblem(data);
+  }
+  if (kind === "site_copy") {
+    return data.site_name.trim() && data.site_slogan.trim() && data.description.trim()
+      ? ""
+      : "Preencha o nome, o slogan e o texto da página inicial.";
+  }
+  if (
+    !data.title.trim() ||
+    !data.paragraphs.length ||
+    data.paragraphs.some((p) => !p.text.trim())
+  ) {
+    return "Preencha o título e todos os parágrafos.";
+  }
+  return data.images.some((s) => !s.alt.trim()) ? "Descreva cada fotografia." : "";
+}
+function language(locale: Locale) {
+  return locale === "pt" ? "Português" : "Inglês";
+}
+function badge(item: Item) {
+  if (item.status !== "published") {
+    return <small>Rascunho</small>;
+  }
+  return item.draftRevisionId ? <small>Alterações por publicar</small> : null;
+}
+function Preview({ saved, kind, close }: { saved: Saved; kind: Collection; close: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [locale, setLocale] = useState<Locale>(kind === "projects" ? "pt" : saved.item.locale);
+  const params = new URLSearchParams({ tipo: kind, id: saved.item.id, idioma: locale });
+  useEffect(() => {
+    ref.current?.showModal();
+  }, []);
+  return (
+    <dialog ref={ref} aria-label="Pré-visualização" onClose={close}>
+      <div className="bar">
+        {kind === "projects" ? (
+          <div className="tools">
+            {(["pt", "en"] as const).map((l) => (
+              <button
+                type="button"
+                key={l}
+                aria-pressed={l === locale}
+                onClick={() => setLocale(l)}
+              >
+                {language(l)}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <span>{language(locale)}</span>
+        )}
+        <button type="button" onClick={close}>
+          Voltar à edição
+        </button>
+      </div>
+      <iframe title="Pré-visualização do rascunho" src={"/editar/prever?" + params.toString()} />
+    </dialog>
+  );
+}
+
+export default function Editor({ admin, userId }: { admin: boolean; userId: string }) {
+  const prefix = "adealma:projeto:" + userId + ":";
+  const [tab, setTab] = useState<"Projetos" | "Páginas">("Projetos");
+  const [projects, setProjects] = useState<Array<Item>>([]);
+  const [pages, setPages] = useState<Array<Item>>([]);
+  const [locals, setLocals] = useState<Array<LocalDraft>>([]);
+  const [form, setForm] = useState<Editing | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [preview, setPreview] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  async function run(task: () => Promise<void>) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await task();
+    } catch (error_) {
+      setError(failure(error_));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const refresh = useCallback(
+    () =>
+      Promise.all([entries("projects"), entries("pages"), entries("site_copy")]).then(
+        ([list, articles, site]) => {
+          setLocals(localDrafts(prefix));
+          setProjects(list);
+          setPages(
+            [
+              ...articles.filter((i) => i.slug === "about" || i.slug === "projects"),
+              ...site.filter((i) => i.slug === "site-copy"),
+            ].toSorted((a, b) =>
+              a.locale === b.locale
+                ? pageTitle(a.slug).localeCompare(pageTitle(b.slug), "pt")
+                : a.locale === "pt"
+                  ? -1
+                  : 1,
+            ),
+          );
+        },
+      ),
+    [prefix],
+  );
+  useEffect(() => {
+    void refresh()
+      .catch((error_: unknown) => setError(failure(error_)))
+      .finally(() => setBusy(false));
+  }, [refresh]);
+  useEffect(() => {
+    if (!dirty && !busy) {
+      return;
+    }
+    function warn(e: BeforeUnloadEvent) {
+      e.preventDefault();
+    }
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty, busy]);
+  function show(next: Editing | null) {
+    setForm(next);
+    setDirty(false);
+    setError("");
+    setNotice("");
+    window.scrollTo(0, 0);
+    requestAnimationFrame(() => heading.current?.focus({ preventScroll: true }));
+  }
+  function change(next: Editing) {
+    setForm(next);
+    setDirty(true);
+    setNotice("");
+    setError("");
+  }
+  function open(kind: Collection, item: Item) {
+    void run(async () => {
+      const saved = await read(kind, item);
+      const fields = saved.item.data;
+      if (kind === "projects") {
+        show({ kind, saved, data: editProject(projectFields.parse(fields)) });
+      } else if (kind === "pages") {
+        show({ kind, saved, data: pageFields.parse(fields) });
+      } else {
+        show({ kind, saved, data: siteFields.parse(fields) });
+      }
+    });
+  }
+  function canLeave() {
+    return !dirty || window.confirm("Sair sem guardar as alterações?");
+  }
+  function back() {
+    if (!canLeave()) {
+      return;
+    }
+    show(null);
+    void run(refresh);
+  }
+  function discard(key: string) {
+    if (!window.confirm("Apagar este rascunho do dispositivo?")) {
+      return;
+    }
+    try {
+      localStorage.removeItem(key);
+      setLocals(localDrafts(prefix));
+    } catch {
+      setError("Não foi possível apagar o rascunho deste dispositivo.");
+    }
+  }
+  function submit(current: Editing, action: "save" | "preview" | "publish") {
+    const problem = validate(current);
+    if (problem) {
+      if (action === "save" && !current.saved && current.kind === "projects") {
+        try {
+          const localKey = current.localKey ?? prefix + crypto.randomUUID();
+          localStorage.setItem(localKey, JSON.stringify(current.data));
+          setForm({ ...current, localKey });
+          setDirty(false);
+          setError("");
+          setNotice(
+            "Rascunho guardado apenas neste dispositivo. Complete os campos para o guardar no site.",
+          );
+        } catch {
+          setError(
+            "Não foi possível guardar neste dispositivo. Complete os campos para guardar no site.",
+          );
+        }
+      } else {
+        setError(problem);
+        setNotice("");
+      }
+      return;
+    }
+    if (
+      action === "publish" &&
+      !window.confirm(
+        current.kind === "projects"
+          ? "Publicar este projeto em português e inglês?"
+          : "Publicar as alterações nesta língua?",
+      )
+    ) {
+      return;
+    }
+    void run(async () => {
+      let { saved } = current;
+      if (!saved || dirty) {
+        const data = current.kind === "projects" ? projectData(current.data) : current.data;
+        const slug = current.kind === "projects" ? projectSlug(current.data.title, projects) : "";
+        saved = await save(current.kind, saved, data, slug);
+        setForm({ ...current, saved, localKey: undefined });
+        setDirty(false);
+        if (current.localKey) {
+          try {
+            localStorage.removeItem(current.localKey);
+          } catch {
+            setError("A cópia deste dispositivo continua guardada.");
+          }
+        }
+      }
+      if (action === "publish") {
+        await publish(current.kind, saved);
+        show(null);
+        setNotice("Publicado com sucesso.");
+        await refresh();
+      } else {
+        setNotice(
+          saved.item.status === "published" && !saved.item.draftRevisionId
+            ? "Versão publicada."
+            : "Rascunho guardado no site.",
+        );
+        setPreview(action === "preview");
+      }
+    });
+  }
+  const message = (
+    <div className="message" aria-live="polite">
+      {error ? (
+        <span role="alert">{error}</span>
+      ) : busy ? (
+        "A aguardar…"
+      ) : (
+        notice || (dirty ? "Alterações por guardar" : "")
+      )}
+    </div>
+  );
+  const title =
+    form?.kind === "projects"
+      ? form.data.title || "Novo projeto"
+      : pageTitle(form?.saved?.item.slug ?? null);
+  const pending =
+    dirty ||
+    !form?.saved ||
+    form.saved.item.status !== "published" ||
+    !!form.saved.item.draftRevisionId;
+  return (
+    <>
+      <header className="bar">
+        <strong>a de alma</strong>
+        <nav>
+          <a href="/pt" target="_blank" rel="noreferrer">
+            Ver site ↗
+          </a>
+          {admin && (
+            <a href="/_emdash/admin" target="_blank" rel="noreferrer">
+              Administração ↗
+            </a>
+          )}
+          <button
+            type="button"
+            className="plain"
+            disabled={busy}
+            onClick={() => {
+              if (canLeave()) {
+                void run(logout);
+              }
+            }}
+          >
+            Sair
+          </button>
+        </nav>
+      </header>
+      <main>
+        {!form ? (
+          <>
+            <div className="bar tabs">
+              <h1 ref={heading} tabIndex={-1}>
+                {(["Projetos", "Páginas"] as const).map((label) => (
+                  <button
+                    type="button"
+                    className="plain"
+                    key={label}
+                    aria-pressed={tab === label}
+                    onClick={() => setTab(label)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </h1>
+              {tab === "Projetos" && (
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={busy}
+                  onClick={() =>
+                    show({
+                      kind: "projects",
+                      saved: null,
+                      data: projectFields.parse({ date: String(new Date().getFullYear()) }),
+                    })
+                  }
+                >
+                  + Novo projeto
+                </button>
+              )}
+            </div>
+            {message}
+            {error && (
+              <button type="button" disabled={busy} onClick={() => void run(refresh)}>
+                Tentar novamente
+              </button>
+            )}
+            {tab === "Projetos" ? (
+              <>
+                {locals.map(({ key, data }) => (
+                  <div key={key} className="bar local">
+                    <button
+                      type="button"
+                      className="plain"
+                      disabled={busy}
+                      onClick={() => show({ kind: "projects", saved: null, localKey: key, data })}
+                    >
+                      {data.title || "Sem nome"} <small>Guardado neste dispositivo</small>
+                    </button>
+                    <button
+                      type="button"
+                      className="remove"
+                      disabled={busy}
+                      onClick={() => discard(key)}
+                    >
+                      Apagar
+                    </button>
+                  </div>
+                ))}
+                <div className="row labels">
+                  <span>Nome</span>
+                  <span>Localização</span>
+                  <span>Ano</span>
+                  <span>Estado</span>
+                </div>
+                {projects.map((item) => {
+                  const data = projectFields.safeParse(item.data).data;
+                  const image = data?.preview ?? data?.images[0]?.image;
+                  return (
+                    <button
+                      type="button"
+                      key={item.id}
+                      className="row"
+                      disabled={busy}
+                      onClick={() => open("projects", item)}
+                    >
+                      <span className="name">
+                        {image && <img src={image.src} alt="" loading="lazy" />}
+                        <span>
+                          {data?.title || item.slug}
+                          {badge(item)}
+                        </span>
+                      </span>
+                      <span>{data?.location}</span>
+                      <span>{data?.date}</span>
+                      <span>{data && states[data.sale_status]}</span>
+                      <span aria-hidden="true">→</span>
+                    </button>
+                  );
+                })}
+                {!projects.length && !busy && !error && (
+                  <p>Crie o primeiro projeto para começar.</p>
+                )}
+              </>
+            ) : (
+              pages.map((item) => (
+                <button
+                  type="button"
+                  className="row page"
+                  key={item.id}
+                  disabled={busy}
+                  onClick={() => open(item.slug === "site-copy" ? "site_copy" : "pages", item)}
+                >
+                  <span>
+                    {pageTitle(item.slug)}
+                    {badge(item)}
+                  </span>
+                  <span>{language(item.locale)}</span>
+                  <span aria-hidden="true">→</span>
+                </button>
+              ))
+            )}
+          </>
+        ) : (
+          <>
+            <button type="button" className="plain back" disabled={busy} onClick={back}>
+              ← {tab}
+            </button>
+            <h1 tabIndex={-1} ref={heading}>
+              {title}
+            </h1>
+            {form.saved && (
+              <p>
+                {form.kind !== "projects" && language(form.saved.item.locale) + " · "}
+                {form.saved.item.status === "published" ? "Publicado" : "Rascunho"}
+                {form.saved.item.draftRevisionId && form.saved.item.status === "published"
+                  ? " · Alterações por publicar"
+                  : ""}
+              </p>
+            )}
+            <fieldset disabled={busy}>
+              {form.kind === "projects" ? (
+                <ProjectForm
+                  data={form.data}
+                  change={(data) => change({ ...form, data })}
+                  onBusy={setBusy}
+                />
+              ) : form.kind === "pages" ? (
+                <PageForm
+                  about={form.saved?.item.slug === "about"}
+                  data={form.data}
+                  change={(data) => change({ ...form, data })}
+                  onBusy={setBusy}
+                />
+              ) : (
+                <SiteForm
+                  data={form.data}
+                  change={(data) => change({ ...form, data })}
+                  onBusy={setBusy}
+                />
+              )}
+            </fieldset>
+            <footer className="bar">
+              <div>
+                <h2>Publicação</h2>
+                {message}
+              </div>
+              <div className="tools">
+                <button
+                  type="button"
+                  disabled={busy || (!dirty && !!form.saved)}
+                  onClick={() => submit(form, "save")}
+                >
+                  Guardar rascunho
+                </button>
+                <button type="button" disabled={busy} onClick={() => submit(form, "preview")}>
+                  Pré-visualizar
+                </button>
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={busy || !pending}
+                  onClick={() => submit(form, "publish")}
+                >
+                  Publicar
+                </button>
+              </div>
+            </footer>
+            {preview && form.saved && (
+              <Preview kind={form.kind} saved={form.saved} close={() => setPreview(false)} />
+            )}
+          </>
+        )}
+      </main>
+    </>
+  );
+}

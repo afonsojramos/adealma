@@ -31,3 +31,34 @@ describe("EmDash sign-in", () => {
     expect(result).toBe(response);
   });
 });
+
+describe("Editor dashboard", () => {
+  it.each(["/_emdash/admin", "/_emdash/admin/"])(
+    "opens the Portuguese workspace for editors at %s",
+    async (path) => {
+      const response = await onRequest(
+        {
+          routePattern: path,
+          url: new URL(path, "https://adealma.pt"),
+          locals: { user: { role: 40 } },
+        },
+        async () => new Response(),
+      );
+      expect(response.status).toBe(302);
+      expect(response.headers.get("location")).toBe("/editar");
+      expect(response.headers.get("cache-control")).toContain("no-store");
+    },
+  );
+  it.each([
+    [50, "/_emdash/admin"],
+    [30, "/_emdash/admin"],
+    [40, "/_emdash/admin/login"],
+    [40, "/_emdash/admin/media"],
+  ] as const)("preserves role %i at %s", async (role, path) => {
+    const response = await onRequest(
+      { routePattern: path, url: new URL(path, "https://adealma.pt"), locals: { user: { role } } },
+      async () => new Response(),
+    );
+    expect(response.status).toBe(200);
+  });
+});

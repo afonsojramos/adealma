@@ -1,0 +1,112 @@
+---
+import About from "../../components/pages/About.astro";
+import Home from "../../components/pages/Home.astro";
+import Project from "../../components/pages/Project.astro";
+import Projects from "../../components/pages/Projects.astro";
+import { getCopy, previewProject, previewCopy } from "../../content";
+import {
+  projectFields,
+  siteFields,
+  pageFields,
+  collections,
+  projectProblem,
+} from "../../editor/model";
+import { isLocale } from "../../i18n/ui";
+
+const { user, emdash } = Astro.locals;
+const headers = {
+  "Cache-Control": "private, no-store",
+  "X-Robots-Tag": "noindex, nofollow",
+  "Content-Security-Policy": "frame-ancestors 'self'",
+};
+for (const [key, value] of Object.entries(headers)) {
+  Astro.response.headers.set(key, value);
+}
+if (!user || user.role < 40) {
+  return new Response("Inicie sessão para ver o rascunho.", { status: 403, headers });
+}
+const params = Astro.url.searchParams;
+const locale = params.get("idioma") ?? "";
+const collection = collections.find((c) => c === params.get("tipo"));
+const id = params.get("id");
+const missing = () =>
+  new Response("Não foi possível abrir esta versão. Volte a guardar o rascunho.", {
+    status: 404,
+    headers,
+  });
+if (!id || !collection || !isLocale(locale)) {
+  return missing();
+}
+const result = await emdash.handleContentGet(
+  collection,
+  id,
+  collection === "projects" ? "en" : locale,
+  { includeDrafts: true },
+);
+if (!result.success) {
+  return missing();
+}
+const { item } = result.data;
+if (item.id !== id || (collection !== "projects" && item.locale !== locale)) {
+  return missing();
+}
+let project: Parameters<typeof previewProject>[2] | undefined;
+if (collection === "projects") {
+  const data = projectFields.parse(item.data);
+  if (projectProblem(data) || !data.banner || !data.preview) {
+    return missing();
+  }
+  project = {
+    ...data,
+    status: data.sale_status,
+    slug: item.slug ?? "",
+    endDate: data.end_date,
+    banner: data.banner,
+    preview: data.preview,
+    description: locale === "pt" ? data.description_pt : data.description_en,
+  };
+  previewProject(Astro.locals, locale, project);
+} else {
+  const copy = await getCopy(Astro.locals, locale);
+  if (collection === "site_copy") {
+    previewCopy(Astro.locals, locale, { ...copy, ...siteFields.parse(item.data) });
+  } else {
+    const data = pageFields.parse(item.data);
+    const paragraphs = data.paragraphs.map((p) => p.text);
+    previewCopy(
+      Astro.locals,
+      locale,
+      item.slug === "about"
+        ? {
+            ...copy,
+            about_description: paragraphs,
+            about_images: data.images,
+            about_title: data.title,
+          }
+        : { ...copy, projects_description: paragraphs, projects_title: data.title },
+    );
+  }
+}
+---
+
+{project ? (
+  <Project locale={locale} project={project} />
+) : collection === "site_copy" ? (
+  <Home locale={locale} />
+) : item.slug === "about" ? (
+  <About locale={locale} />
+) : (
+  <Projects locale={locale} />
+)}
+
+<style is:global>
+  #emdash-toolbar {
+    display: none !important;
+  }
+</style>
+<script>
+  // The dialog owns navigation, including the language switch.
+  for (const link of document.querySelectorAll("a, [data-href]")) {
+    link.setAttribute("inert", "");
+  }
+</script>

@@ -11,9 +11,23 @@ const disabledRoutes = new Set([
 ]);
 
 export function onRequest(
-  { routePattern }: Pick<APIContext, "routePattern">,
+  {
+    routePattern,
+    url,
+    locals,
+  }: Pick<APIContext, "routePattern"> & { url?: URL; locals?: { user?: { role: number } | null } },
   next: MiddlewareNext,
 ) {
+  // Both Google and email sign-in finish at the EmDash dashboard.
+  if (
+    (url?.pathname === "/_emdash/admin" || url?.pathname === "/_emdash/admin/") &&
+    locals?.user?.role === 40
+  ) {
+    return new Response(null, {
+      status: 302,
+      headers: { Location: "/editar", "Cache-Control": "private, no-store" },
+    });
+  }
   if (disabledRoutes.has(routePattern)) {
     return Response.json(
       { error: { code: "PASSKEY_DISABLED", message: "Use Google or an email link to sign in." } },
