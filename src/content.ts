@@ -1,3 +1,4 @@
+import { z } from "astro/zod";
 import { getLiveCollection } from "astro:content";
 import { getEmDashCollection, getEmDashEntry } from "emdash";
 
@@ -242,23 +243,22 @@ export async function getProjectDescription(
 }
 
 // Skip EmDash's editor overlays here. A sitemap must never contain a staged slug.
+// Astro generates the live collection types during sync. Validate the CMS
+// boundary even when checking a clean checkout before that step.
+const inventory = z.object({
+  error: z.nullish(z.never()),
+  entries: z.array(z.object({ data: z.object({ sale_status: z.string(), slug: z.string() }) })),
+});
 export async function getPublishedSlugs(): Promise<Array<string>> {
-  const { entries, error } = await getLiveCollection("_emdash", {
+  const result: unknown = await getLiveCollection("_emdash", {
     type: "projects",
     locale: PROJECT_LOCALE,
     status: "published",
   });
-  if (error || !entries) {
-    throw new Error("Failed to load projects", { cause: error });
-  }
-  return entries
-    .filter(({ data }) => typeof data.sale_status === "string" && isProjectStatus(data.sale_status))
-    .map(({ data }) => {
-      if (typeof data.slug !== "string") {
-        throw new Error("Missing published slug");
-      }
-      return data.slug;
-    });
+  return inventory
+    .parse(result)
+    .entries.filter(({ data }) => isProjectStatus(data.sale_status))
+    .map(({ data }) => data.slug);
 }
 
 // Only the authenticated preview route primes these request-local reads.
