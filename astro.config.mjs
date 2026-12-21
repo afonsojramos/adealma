@@ -31,11 +31,7 @@ export default defineConfig({
       authProviders: [google()],
       database: d1({ binding: "DB" }),
       storage: r2({ binding: "MEDIA" }),
-      // Plugin marketplace. Installed bundles are copied into this site's own
-      // R2 at install time, so the marketplace is only a distribution
-      // channel, not a runtime dependency. Everything it installs runs
-      // sandboxed, which is why the runner is required alongside it.
-      marketplace: "https://marketplace.emdashcms.com",
+      // EmDash uses its hosted plugin registry when the sandbox is enabled.
       sandboxRunner: "@emdash-cms/cloudflare/sandbox",
       // Mail leaves through the EMAIL binding, from the mail.adealma.pt
       // sending domain. Replies go to the studio rather than the no-reply
