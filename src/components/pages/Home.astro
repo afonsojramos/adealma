@@ -29,7 +29,11 @@ const copy = await getCopy(Astro.locals, locale);
     <div class="flex w-full flex-col bg-primary-100">
       <div class="relative">
         <Hero description={copy.description} />
-        <a href={localePath(locale, "/projects")} title="projects">
+        <a
+          href={localePath(locale, "/projects")}
+          title={copy.projects_title}
+          aria-label={copy.projects_title}
+        >
           <Arrow class="absolute right-6 bottom-2 h-6 rotate-180 md:inset-y-1/4 md:h-8 lg:right-8 xl:right-12 2xl:right-14" />
         </a>
       </div>
