@@ -6,18 +6,19 @@ import {
   applyDescription,
   editSlide,
   editSlot,
+  isDescribing,
   isWanted,
   movedIndex,
   move,
   patched,
   photoKeys,
-  pinned,
+  relocated,
   requeued,
   withFocus,
 } from "./gallery";
 import type { PhotoSet, Upload } from "./gallery";
 import type { Photo } from "./model";
-import { cover, editableValues, editProject, projectData, projectFields } from "./model";
+import { cover, editableValues, editProject, pinned, projectData, projectFields } from "./model";
 
 const file = (id: string) => "/_emdash/api/media/file/" + id + ".webp";
 const slide = (id: string, alt = id) => ({ image: { src: file(id), alt }, alt });
@@ -68,7 +69,11 @@ it("keeps a photo added while another field was being edited", () => {
 
 it("replaces a description only while the text it was asked to replace is still there", () => {
   const data: PhotoSet = { images: [slide("a", "street view"), slide("b", "")] };
-  const job = { src: file("a"), replace: { alt: "street view", altEn: undefined } };
+  const job = {
+    id: "1",
+    src: file("a"),
+    replace: { alt: "street view", altEn: undefined, place: 0 },
+  };
   const done = patched(data, applyDescription(data, job, result));
   expect(done.images[0].alt).toBe(result.pt);
   expect(done.images[0].image.meta?.altEn).toBe(result.en);
@@ -83,7 +88,7 @@ it("replaces a description only while the text it was asked to replace is still 
 it("describes every blank copy of a file and leaves written ones alone", () => {
   const blank = cover(slide("a", ""));
   const data: PhotoSet = { images: [slide("a", "Escrita à mão")], banner: blank };
-  const job = { src: file("a") };
+  const job = { id: "1", src: file("a") };
   expect(isWanted(data, job)).toBe(true);
   const next = patched(data, applyDescription(data, job, result));
   expect(next.images[0].alt).toBe("Escrita à mão");
@@ -122,7 +127,11 @@ it.each([{ x: 2, y: 0 }, { x: "0,width=9", y: 0 }, "auto", null])(
 
 it("keeps a new description when a framing change was waiting to apply", () => {
   const before: PhotoSet = { images: [slide("a", "street view")] };
-  const job = { src: file("a"), replace: { alt: "street view", altEn: undefined } };
+  const job = {
+    id: "1",
+    src: file("a"),
+    replace: { alt: "street view", altEn: undefined, place: 0 },
+  };
   const described = patched(before, applyDescription(before, job, result));
   const framed = patched(
     described,
@@ -135,11 +144,14 @@ it("keeps a new description when a framing change was waiting to apply", () => {
 it("replaces only the chosen photo's description, not a slot framed on its own", () => {
   const preview = withFocus(cover(slide("a", "street view")), { x: 0.5, y: 0 });
   const data: PhotoSet = { images: [slide("a", "street view")], preview };
-  const replace = { alt: "street view", altEn: undefined };
-  const gallery = patched(data, applyDescription(data, { src: file("a"), replace }, result));
+  const replace = { alt: "street view", altEn: undefined, place: 0 };
+  const gallery = patched(
+    data,
+    applyDescription(data, { id: "1", src: file("a"), replace }, result),
+  );
   expect(gallery.images[0].alt).toBe(result.pt);
   expect(gallery.preview).toEqual(preview);
-  const job = { src: file("a"), replace: { ...replace, slot: "preview" as const } };
+  const job = { id: "1", src: file("a"), replace: { ...replace, place: "preview" as const } };
   const slot = patched(data, applyDescription(data, job, result));
   expect(slot.images).toBe(data.images);
   expect(slot.preview).toMatchObject({ alt: result.pt, meta: { focus: { y: 0 } } });
@@ -171,4 +183,42 @@ it("sends a retried file after the current one without restarting it", () => {
     expect(rows.at(-1)).toMatchObject({ id: "a", error: undefined });
     expect(rows).toContain(refused);
   }
+});
+
+it("keeps an older chosen slot photo that was saved without a mark", () => {
+  const [a, b] = [slide("a"), slide("b")];
+  const opened = editProject(projectFields.parse({ images: [a, b], preview: cover(b) }));
+  const reopened = editProject(projectData({ ...opened, images: opened.images.toReversed() }));
+  const moved = projectData({ ...reopened, images: reopened.images.toReversed() });
+  expect([moved.preview?.src, moved.banner?.src]).toEqual([file("b"), file("a")]);
+});
+
+it("keeps a replacement on its own copy of a repeated file", () => {
+  const data: PhotoSet = { images: [slide("a", "igual"), slide("b"), slide("a", "igual")] };
+  const job = { id: "1", src: file("a"), replace: { alt: "igual", altEn: undefined, place: 2 } };
+  const next = patched(data, applyDescription(data, job, result));
+  expect(next.images.map(({ alt }) => alt)).toEqual(["igual", "b", result.pt]);
+  expect([0, 1, 2].map((place) => isDescribing(data, [job], place))).toEqual([false, false, true]);
+  expect(
+    isWanted(
+      patched(
+        data,
+        editSlide(data, 2, (p) => ({ ...p, alt: "Escrita" })),
+      ),
+      job,
+    ),
+  ).toBe(false);
+
+  const [moved] = relocated([job], (index) => movedIndex(index, 2, 0));
+  const images = move(data.images, 2, 0);
+  expect(applyDescription({ images }, moved, result).images?.[0].alt).toBe(result.pt);
+  expect(relocated([job], () => null)).toEqual([]);
+  expect(relocated([{ id: "2", src: file("a") }], () => null)).toHaveLength(1);
+});
+
+it("does not call a blank slot missing while its description is on the way", () => {
+  const preview = cover(slide("c", ""));
+  const data: PhotoSet = { images: [slide("a")], preview };
+  const replace = { alt: "", altEn: undefined, place: "preview" as const };
+  expect(isDescribing(data, [{ id: "1", src: file("c"), replace }], "preview")).toBe(true);
 });

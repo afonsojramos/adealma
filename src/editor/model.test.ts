@@ -5,6 +5,7 @@ import {
   groupPages,
   saveLocalDraft,
   media,
+  pinned,
   projectData,
   projectFields,
   projectProblem,
@@ -40,8 +41,8 @@ describe("Project editing", () => {
   it("keeps existing artwork and alternative descriptions during status changes", () => {
     const old = { ...house, banner: { ...first.image, alt: "Fachada" }, preview: second.image };
     const saved = projectData({ ...editProject(old), sale_status: "sold" });
-    expect(saved.banner).toEqual(old.banner);
-    expect(saved.preview).toEqual(old.preview);
+    expect(saved.banner).toEqual(pinned(old.banner));
+    expect(saved.preview).toEqual(pinned(old.preview));
     expect(states[saved.sale_status]).toBe("Vendido");
   });
   it("resolves new R2 keys and rejects missing and foreign media", () => {

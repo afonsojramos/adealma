@@ -8,18 +8,19 @@ import {
   applyDescription,
   editSlide,
   editSlot,
+  isDescribing,
   isWanted,
   move,
   movedIndex,
   photoKeys,
   photosIn,
-  pinned,
+  relocated,
   requeued,
   slotPhoto,
 } from "./gallery";
-import type { Change, CropSlot, DescribeJob, PhotoSet, Upload } from "./gallery";
+import type { Change, CropSlot, DescribeJob, PhotoSet, Place, Upload } from "./gallery";
 import type { Photo, Slide } from "./model";
-import { cover } from "./model";
+import { cover, pinned, sameImage } from "./model";
 import PhotoPanel, { Crop } from "./PhotoPanel";
 
 /** Work that saving would leave behind. */
@@ -95,7 +96,14 @@ function Chooser({
     ref.current?.showModal();
   }, []);
   // The first option follows the gallery, so a photo chosen for itself never selects it.
-  const chosen = current ? images.findIndex((row, i) => i > 0 && row.image.src === current.src) : 0;
+  const find = (matches: (slide: Slide) => boolean) =>
+    images.findIndex((slide, i) => i > 0 && matches(slide));
+  const exact = find((slide) => sameImage(cover(slide), current));
+  const chosen = !current
+    ? 0
+    : exact === -1
+      ? find((slide) => slide.image.src === current.src)
+      : exact;
   // Closing the native dialog returns focus to the button that opened it.
   const dismiss = () => ref.current?.close();
   const keys = photoKeys(images);
@@ -158,6 +166,7 @@ export default function Photos({ data, change, onActivity, disabled, project, lo
   const uploading = !!sending;
   const failed = uploads.some((upload) => upload.error);
   const generating = !!job;
+  const jobId = job?.id;
   useEffect(() => {
     onActivity({ uploading, failed, generating });
     return () => onActivity(IDLE);
@@ -171,7 +180,7 @@ export default function Photos({ data, change, onActivity, disabled, project, lo
       change((latest) => ({ images: [...latest.images, slide] }));
     }
     setUploads((rows) => rows.filter((row) => row.id !== id));
-    setJobs((rows) => [...rows, { src: slide.image.src }]);
+    setJobs((rows) => [...rows, { id: crypto.randomUUID(), src: slide.image.src }]);
   });
   // Send one file at a time to keep the chosen order and bound memory for
   // full-resolution phone photos. A failed file waits without holding the rest.
@@ -200,36 +209,36 @@ export default function Photos({ data, change, onActivity, disabled, project, lo
     return () => controller.abort();
   }, [sending]);
 
-  const finishJob = useEffectEvent((done: DescribeJob, result: Descriptions) => {
-    change((latest) => applyDescription(latest, done, result, locale));
+  const describe = useEffectEvent((signal: AbortSignal) =>
+    job ? describePhoto(job.src, signal) : Promise.reject(new Error("No job")),
+  );
+  // Look the job up again, since its photo can move while the model is running.
+  const finishJob = useEffectEvent((id: string, result?: Descriptions) => {
+    const done = jobs.find((row) => row.id === id);
+    if (done && result) {
+      change((latest) => applyDescription(latest, done, result, locale));
+    } else if (done?.replace) {
+      // Blank photos keep a prompt of their own below.
+      setError("Não foi possível gerar a descrição. A anterior foi mantida.");
+    }
+    setJobs((rows) => rows.filter((row) => row.id !== id));
   });
   // Describe one image at a time without locking the rest of the form.
   useEffect(() => {
-    if (!job) {
+    if (!jobId) {
       return;
     }
     const controller = new AbortController();
     const { signal } = controller;
-    async function generate(current: DescribeJob) {
-      try {
-        const result = await describePhoto(current.src, signal);
-        if (!signal.aborted) {
-          finishJob(current, result);
-        }
-      } catch {
-        // Blank photos keep a prompt of their own below.
-        if (!signal.aborted && current.replace) {
-          setError("Não foi possível gerar a descrição. A anterior foi mantida.");
-        }
-      } finally {
-        if (!signal.aborted) {
-          setJobs((rows) => rows.filter((row) => row !== current));
-        }
+    async function generate(id: string) {
+      const result = await describe(signal).catch(() => undefined);
+      if (!signal.aborted) {
+        finishJob(id, result);
       }
     }
-    void generate(job);
+    void generate(jobId);
     return () => controller.abort();
-  }, [job]);
+  }, [jobId]);
 
   // A file dropped beside the gallery would otherwise replace the editor.
   useEffect(() => {
@@ -263,11 +272,15 @@ export default function Photos({ data, change, onActivity, disabled, project, lo
   function reorder(from: number, to: number) {
     change((latest) => ({ images: move(latest.images, from, to) }));
     setSelected((index) => movedIndex(index, from, to));
+    setJobs((rows) => relocated(rows, (index) => movedIndex(index, from, to)));
     setNotice("Fotografia na posição " + (to + 1) + " de " + images.length + ".");
   }
   function remove(index: number) {
     setUndo((rows) => [...rows, { kind: "slide", slide: images[index], index }]);
     change((latest) => ({ images: latest.images.toSpliced(index, 1) }));
+    setJobs((rows) =>
+      relocated(rows, (row) => (row === index ? null : row > index ? row - 1 : row)),
+    );
     setSelected(Math.max(0, Math.min(index, images.length - 2)));
     setNotice("");
     // Keep a second press from removing the next photo.
@@ -288,6 +301,7 @@ export default function Photos({ data, change, onActivity, disabled, project, lo
     }
     const index = Math.min(last.index, images.length);
     change((latest) => ({ images: latest.images.toSpliced(index, 0, last.slide) }));
+    setJobs((rows) => relocated(rows, (row) => (row >= index ? row + 1 : row)));
     setSelected(index);
     requestAnimationFrame(() =>
       gallery.current?.querySelectorAll<HTMLButtonElement>("button.pick")[index]?.focus(),
@@ -300,7 +314,7 @@ export default function Photos({ data, change, onActivity, disabled, project, lo
     const next = { ...data, ...apply(data) };
     setJobs((rows) => rows.filter((row) => row.src !== src || isWanted(next, row)));
   }
-  function generate(photo: Photo, slot?: CropSlot) {
+  function generate(photo: Photo, place: Place) {
     const replacing = photo.alt.trim() || photo.meta?.altEn?.trim();
     if (replacing && !window.confirm("Substituir a descrição atual por uma nova?")) {
       return;
@@ -308,24 +322,19 @@ export default function Photos({ data, change, onActivity, disabled, project, lo
     setError("");
     setJobs((rows) => [
       ...rows,
-      { src: photo.src, replace: { alt: photo.alt, altEn: photo.meta?.altEn, slot } },
+      {
+        id: crypto.randomUUID(),
+        src: photo.src,
+        replace: { alt: photo.alt, altEn: photo.meta?.altEn, place },
+      },
     ]);
   }
-  const describing = (photo: Photo, slot?: CropSlot) =>
-    jobs.some((row) =>
-      row.replace
-        ? row.replace.slot === slot &&
-          isWanted(
-            { images: [{ image: photo, alt: photo.alt }], ...(slot && { [slot]: photo }) },
-            row,
-          )
-        : row.src === photo.src && !photo.alt.trim(),
-    );
-  function caption(photo: Photo, slot?: CropSlot) {
+  const describing = (place: Place) => isDescribing(data, jobs, place);
+  function caption(photo: Photo, place: Place) {
     if (photo.alt.trim()) {
       return photo.alt;
     }
-    return describing(photo, slot) ? "A gerar descrição…" : <em>Falta a descrição</em>;
+    return describing(place) ? "A gerar descrição…" : <em>Falta a descrição</em>;
   }
   function uploadState(upload: Upload) {
     const share = upload === sending ? Math.round(progress * 100) : 0;
@@ -366,15 +375,17 @@ export default function Photos({ data, change, onActivity, disabled, project, lo
   const keys = photoKeys(images);
   const index = Math.min(selected, images.length - 1);
   const open = images.length ? cover(images[index]) : undefined;
-  const missing = photosIn(data).filter((photo) => !photo.alt.trim() && !describing(photo));
+  const missing = photosIn(data).filter(
+    ({ photo, place }) => !photo.alt.trim() && !describing(place),
+  );
   const retryable = uploads.filter((upload) => upload.error && !upload.refused);
   const last = undo.at(-1);
   const slotUploads = uploads.filter((upload) => upload.slot);
   // Finishing an upload replaces the photo, so its editor waits for the result.
   const edited = slotUploads.some(({ slot }) => slot === editing) ? null : editing;
   const editedPhoto = edited ? slotPhoto(data, edited) : undefined;
-  // An automatic slot has no text of its own to replace.
-  const own = edited && data[edited] ? edited : undefined;
+  // An automatic slot has no text of its own, so replace the first photo's.
+  const own = edited && data[edited] ? edited : 0;
   return (
     <section
       ref={section}
@@ -457,7 +468,7 @@ export default function Photos({ data, change, onActivity, disabled, project, lo
             >
               <Crop photo={cover(slide)} slot="carousel" />
               <span className="number">{i + 1}</span>
-              <span className="caption">{caption(cover(slide))}</span>
+              <span className="caption">{caption(cover(slide), i)}</span>
             </button>
             <span className="grip" aria-hidden="true">
               ⠿
@@ -490,9 +501,9 @@ export default function Photos({ data, change, onActivity, disabled, project, lo
           slot="carousel"
           title={"Fotografia " + (index + 1)}
           locale={locale}
-          generating={describing(open)}
+          generating={describing(index)}
           update={(patch) => edit(open.src, (latest) => editSlide(latest, index, patch))}
-          onGenerate={() => generate(open)}
+          onGenerate={() => generate(open, index)}
         >
           <button
             type="button"
@@ -523,7 +534,10 @@ export default function Photos({ data, change, onActivity, disabled, project, lo
             onClick={() =>
               setJobs((rows) => [
                 ...rows,
-                ...Array.from(new Set(missing.map(({ src }) => src)), (src) => ({ src })),
+                ...Array.from(new Set(missing.map(({ photo }) => photo.src)), (src) => ({
+                  id: crypto.randomUUID(),
+                  src,
+                })),
               ])
             }
           >
@@ -583,7 +597,7 @@ export default function Photos({ data, change, onActivity, disabled, project, lo
               photo={editedPhoto}
               slot={edited}
               title={SLOT_NAMES[edited]}
-              generating={describing(editedPhoto, own)}
+              generating={describing(own)}
               update={(patch) => edit(editedPhoto.src, (latest) => editSlot(latest, edited, patch))}
               onGenerate={() => generate(editedPhoto, own)}
             />

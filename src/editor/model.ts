@@ -125,16 +125,23 @@ export function cover(slide: Slide) {
   return { ...slide.image, alt: slide.alt };
 }
 
+export function pinned(photo: Photo): Photo {
+  return { ...photo, meta: { ...photo.meta, pinned: true } };
+}
+
 // The first slide is the cover. Persist both crops using the same media reference.
-// A pinned or different image in a slot is an intentional override.
+// A pinned or different image in a slot is an intentional override. Pin older
+// overrides on opening, before reordering can make one look automatic.
 export function editProject(data: ProjectFields): ProjectFields {
   const first = data.images[0];
-  const automatic = (image: Photo | null | undefined) =>
-    !!first && !image?.meta?.pinned && sameImage(image, cover(first));
+  function override(image: Photo | null | undefined) {
+    const automatic = !!first && !image?.meta?.pinned && sameImage(image, cover(first));
+    return image && !automatic ? pinned(image) : undefined;
+  }
   return {
     ...data,
-    banner: automatic(data.banner) ? undefined : data.banner,
-    preview: automatic(data.preview) ? undefined : data.preview,
+    banner: override(data.banner),
+    preview: override(data.preview),
   };
 }
 export function projectData(data: ProjectFields) {
