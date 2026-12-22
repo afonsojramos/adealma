@@ -1,11 +1,8 @@
-import type { Locale } from "../i18n/ui";
-
 /** Everything in the editor that has its own address. */
 export type Place = (
   | { view: "projects" | "pages" | "new" }
-  /** `id` is a project's address on the site, or the key of a draft on this device. */
-  | { view: "project" | "draft"; id: string }
-  | { view: "page"; id: string; locale: Locale }
+  /** `id` is an address on the site, or the key of a draft on this device. */
+  | { view: "project" | "draft" | "page"; id: string }
 ) & { preview?: boolean };
 
 export function placeAt(search: string): Place {
@@ -21,8 +18,7 @@ export function placeAt(search: string): Place {
     return { view: "draft", id: draft };
   }
   if (page) {
-    const locale = params.get("idioma") === "en" ? "en" : "pt";
-    return { view: "page", id: page, locale, ...preview };
+    return { view: "page", id: page, ...preview };
   }
   if (params.has("novo")) {
     return { view: "new" };
@@ -42,9 +38,6 @@ export function addressOf(place: Place): string {
     params.set("rascunho", place.id);
   } else if (place.view === "page") {
     params.set("pagina", place.id);
-    if (place.locale === "en") {
-      params.set("idioma", "en");
-    }
   }
   if (place.preview) {
     params.set("previa", "1");

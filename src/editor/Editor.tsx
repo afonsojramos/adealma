@@ -20,27 +20,28 @@ import {
   cover,
   groupPages,
   pageFields,
-  pageProblems,
   projectFields,
   projectProblems,
   projectSlug,
   saveLocalDraft,
   siteFields,
-  siteProblems,
   states,
 } from "./model";
-import type {
-  Collection,
-  Item,
-  PageFields,
-  Problems,
-  ProjectFields,
-  Saved,
-  SiteFields,
-} from "./model";
+import type { Collection, Item, Problems, ProjectFields, Saved } from "./model";
 import { IDLE } from "./Photos";
 import { isList, sameForm } from "./places";
 import type { Place } from "./places";
+import {
+  LOCALES,
+  isChanged,
+  joinPage,
+  joinSite,
+  pageProblems,
+  siteProblems,
+  splitPage,
+  splitSite,
+} from "./translations";
+import type { Both, PageTexts, SiteTexts } from "./translations";
 import { useConfirm } from "./useConfirm";
 import { useHistory } from "./useHistory";
 
@@ -50,12 +51,11 @@ const ROW =
 const FULL_ROW = ROW + " -mx-4 w-[calc(100%+2rem)]";
 
 type Form =
-  | { kind: "projects"; data: ProjectFields }
-  | { kind: "pages"; data: PageFields }
-  | { kind: "site_copy"; data: SiteFields };
+  | { kind: "projects"; data: ProjectFields; saved: Saved | null; localKey?: string }
+  | { kind: "pages"; data: PageTexts; saved: Both<Saved> }
+  | { kind: "site_copy"; data: SiteTexts; saved: Both<Saved> };
 /** `session` tells one opening of a form from the next, even of the same project. */
-type Opened = Form & { saved: Saved | null; localKey?: string };
-type Editing = Opened & { session: number };
+type Editing = Form & { session: number };
 type LocalDraft = { key: string; data: ProjectFields };
 
 function localDrafts(prefix: string) {
@@ -83,16 +83,12 @@ function problemsOf({ kind, data }: Form): Problems {
   }
   return kind === "pages" ? pageProblems(data) : siteProblems(data);
 }
-/** Descriptions are written for screen readers and search, never shown here. */
-async function described(form: Editing): Promise<Editing> {
+/** The entries behind a form. A new project has none yet. */
+function savedIn(form: Form) {
   if (form.kind === "projects") {
-    return { ...form, data: await withDescriptions(form.data, form.data.title) };
+    return form.saved ? [form.saved] : [];
   }
-  if (form.kind === "pages") {
-    const locale = form.saved?.item.locale ?? "pt";
-    return { ...form, data: await withDescriptions(form.data, form.data.title, locale) };
-  }
-  return form;
+  return [form.saved.pt, form.saved.en];
 }
 function language(locale: Locale) {
   return locale === "pt" ? "Português" : "Inglês";
@@ -106,8 +102,8 @@ function Status({ item }: { item: Item }) {
 const waits = (item?: Item) => !!item && (item.status !== "published" || !!item.draftRevisionId);
 /** Both languages share one row, so say which of them still has changes to publish. */
 function PageStatus({ pt, en }: { pt?: Item; en?: Item }) {
-  if (!pt && !en) {
-    return <Badge variant="outline">Indisponível</Badge>;
+  if (!pt || !en) {
+    return <Badge variant="outline">Tradução em falta</Badge>;
   }
   if (!waits(pt) && !waits(en)) {
     return null;
@@ -115,17 +111,7 @@ function PageStatus({ pt, en }: { pt?: Item; en?: Item }) {
   const where = waits(pt) && waits(en) ? "" : waits(pt) ? " em português" : " em inglês";
   return <Badge variant="outline">Por publicar{where}</Badge>;
 }
-function LanguageToggle({
-  locale,
-  select,
-  disabled = false,
-  missing,
-}: {
-  locale: Locale;
-  select: (locale: Locale) => void;
-  disabled?: boolean;
-  missing?: Locale;
-}) {
+function LanguageToggle({ locale, select }: { locale: Locale; select: (locale: Locale) => void }) {
   return (
     <ToggleGroup
       aria-label="Idioma"
@@ -140,20 +126,23 @@ function LanguageToggle({
       }}
     >
       {(["pt", "en"] as const).map((option) => (
-        <ToggleGroupItem
-          key={option}
-          value={option}
-          className="!px-4"
-          disabled={disabled || missing === option}
-        >
+        <ToggleGroupItem key={option} value={option} className="!px-4">
           {language(option)}
         </ToggleGroupItem>
       ))}
     </ToggleGroup>
   );
 }
-function Preview({ saved, kind, close }: { saved: Saved; kind: Collection; close: () => void }) {
-  const [locale, setLocale] = useState<Locale>(kind === "projects" ? "pt" : saved.item.locale);
+function Preview({
+  kind,
+  saved,
+  close,
+}: {
+  kind: Collection;
+  saved: Both<Saved>;
+  close: () => void;
+}) {
+  const [locale, setLocale] = useState<Locale>("pt");
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent
@@ -162,11 +151,7 @@ function Preview({ saved, kind, close }: { saved: Saved; kind: Collection; close
       >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b p-3">
           <DialogTitle className="sr-only">Pré-visualização</DialogTitle>
-          {kind === "projects" ? (
-            <LanguageToggle locale={locale} select={setLocale} />
-          ) : (
-            <span className="px-2">{language(locale)}</span>
-          )}
+          <LanguageToggle locale={locale} select={setLocale} />
           <Button variant="outline" onClick={close}>
             Voltar à edição
           </Button>
@@ -176,13 +161,13 @@ function Preview({ saved, kind, close }: { saved: Saved; kind: Collection; close
           key={locale}
           title="Pré-visualização do rascunho"
           className="w-full flex-1"
-          src={previewUrl(kind, saved, locale)}
+          src={previewUrl(kind, saved[locale], locale)}
         />
       </DialogContent>
     </Dialog>
   );
 }
-async function load(kind: Collection, item: Item): Promise<Opened> {
+async function load(kind: Collection, item: Item): Promise<Saved> {
   const saved = await read(kind, item);
   if (
     saved.item.locale !== item.locale ||
@@ -191,13 +176,28 @@ async function load(kind: Collection, item: Item): Promise<Opened> {
   ) {
     throw new Error("Não foi possível abrir esta versão. Volte à lista e tente novamente.");
   }
-  const fields = saved.item.data;
-  if (kind === "projects") {
-    return { kind, saved, data: projectFields.parse(fields) };
+  return saved;
+}
+async function openProject(item: Item): Promise<Form> {
+  const saved = await load("projects", item);
+  return { kind: "projects", saved, data: projectFields.parse(saved.item.data) };
+}
+async function loadPage(kind: "pages" | "site_copy", items: Both<Item>): Promise<Form> {
+  const [pt, en] = await Promise.all([load(kind, items.pt), load(kind, items.en)]);
+  const saved = { pt, en };
+  if (kind === "pages") {
+    const fields = { pt: pageFields.parse(pt.item.data), en: pageFields.parse(en.item.data) };
+    return { kind, saved, data: joinPage(fields) };
   }
-  return kind === "pages"
-    ? { kind, saved, data: pageFields.parse(fields) }
-    : { kind, saved, data: siteFields.parse(fields) };
+  const fields = { pt: siteFields.parse(pt.item.data), en: siteFields.parse(en.item.data) };
+  return { kind, saved, data: joinSite(fields) };
+}
+/** One language of a form, as its entry stores it. */
+function entryData(form: Exclude<Form, { kind: "projects" }>, locale: Locale) {
+  const original = form.saved[locale].item.data;
+  return form.kind === "pages"
+    ? splitPage(form.data, pageFields.parse(original), locale)
+    : splitSite(form.data, siteFields.parse(original), locale);
 }
 /** Bring the first field that needs attention into view, whichever kind it is. */
 function showProblem() {
@@ -213,7 +213,6 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
   const [tab, setTab] = useState<"projects" | "pages">("projects");
   const [projects, setProjects] = useState<Array<Item>>([]);
   const [pages, setPages] = useState<ReturnType<typeof groupPages>>([]);
-  const [pageLocale, setPageLocale] = useState<Locale>("pt");
   const [locals, setLocals] = useState<Array<LocalDraft>>([]);
   const [form, setForm] = useState<Editing | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -285,13 +284,10 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty, busy, unsent]);
-  function show(next: Opened | null) {
+  function show(next: Form | null) {
     sessions.current += 1;
     setForm(next && { ...next, session: sessions.current });
     setPreview(false);
-    if (next?.saved && next.kind !== "projects") {
-      setPageLocale(next.saved.item.locale);
-    }
     setDirty(false);
     setAttempted(false);
     setError("");
@@ -305,7 +301,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
     setError("");
   }
   /** Find what an address points at, or null when it is no longer there. */
-  async function find(place: Place): Promise<Opened | null> {
+  async function find(place: Place): Promise<Form | null> {
     if (place.view === "new" || place.view === "draft") {
       if (place.view === "draft") {
         const localKey = prefix + place.id;
@@ -315,20 +311,27 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
       const date = String(new Date().getFullYear());
       return { kind: "projects", saved: null, data: projectFields.parse({ date }) };
     }
+    if (!("id" in place)) {
+      return null;
+    }
+    const { view, id: address } = place;
     function search({ list, groups }: Awaited<ReturnType<typeof refresh>>) {
-      if (place.view === "project") {
-        const item = list.find(({ id, slug }) => (slug ?? id) === place.id);
-        return item && { kind: "projects" as const, item };
+      if (view === "project") {
+        const item = list.find(({ id, slug }) => (slug ?? id) === address);
+        return item && (() => openProject(item));
       }
-      const group = place.view === "page" && groups.find(({ slug }) => slug === place.id);
-      const item = group && place.view === "page" && group[place.locale];
-      return group && item ? { kind: group.kind, item } : undefined;
+      const group = groups.find(({ slug }) => slug === address);
+      if (!group?.pt || !group.en) {
+        return undefined;
+      }
+      const { kind, pt, en } = group;
+      return () => loadPage(kind, { pt, en });
     }
     // A bookmark arrives before the lists do, and the lists on hand can be older
     // than what was just saved.
     const known = projects.length || pages.length ? { list: projects, groups: pages } : null;
-    const match = (known && search(known)) ?? search(await refresh());
-    return match ? load(match.kind, match.item) : null;
+    const open = (known && search(known)) ?? search(await refresh());
+    return open ? open() : null;
   }
   function arrive(place: Place) {
     // The old form stays on screen while the next one loads. Its question must not.
@@ -358,7 +361,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
         }
         show(found);
         // The preview may have been opened or closed while this was loading.
-        setPreview(!!shown.current?.preview && !!found.saved);
+        setPreview(!!shown.current?.preview && savedIn(found).length > 0);
       } catch (error_) {
         // Fall back to the list, where there is something to choose from.
         if (current()) {
@@ -444,7 +447,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
   function saveOnDevice(data: ProjectFields, previous?: string) {
     try {
       const localKey = saveLocalDraft(localStorage, prefix, data, previous);
-      setForm((open) => open && { ...open, localKey });
+      setForm((open) => (open?.kind === "projects" ? { ...open, localKey } : open));
       renamed({ view: "draft", id: localKey.slice(prefix.length) });
       setDirty(false);
       toast.success("Rascunho guardado neste dispositivo", {
@@ -456,9 +459,61 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
       showProblem();
     }
   }
+  type Project = Extract<Editing, { kind: "projects" }>;
+  async function saveProject(current: Project): Promise<Project> {
+    const next = { ...current, data: await withDescriptions(current.data, current.data.title) };
+    // Only a new project needs an address, and it must differ from the current ones.
+    const slug = current.saved ? "" : projectSlug(next.data.title, await entries("projects"));
+    const saved = await save("projects", current.saved, next.data, slug);
+    const done = { ...next, saved, localKey: undefined };
+    setForm(done);
+    if (!current.saved) {
+      renamed({ view: "project", id: saved.item.slug ?? saved.item.id });
+    }
+    if (current.localKey) {
+      try {
+        localStorage.removeItem(current.localKey);
+      } catch {
+        setError("A cópia deste dispositivo continua guardada.");
+      }
+    }
+    return done;
+  }
+  type Page = Exclude<Editing, Project>;
+  /** Keep each language as soon as it is done, so a retry only repeats the other. */
+  async function saveBoth(current: Page): Promise<Page> {
+    let next = current;
+    if (next.kind === "pages") {
+      const { images } = await withDescriptions({ images: next.data.images }, next.data.title.pt);
+      next = { ...next, data: { ...next.data, images } };
+    }
+    const saved = { ...next.saved };
+    for (const locale of LOCALES) {
+      const data = entryData(next, locale);
+      if (isChanged(next.kind, data, saved[locale].item.data)) {
+        saved[locale] = await save(next.kind, saved[locale], data, "");
+        setForm({ ...next, saved: { ...saved } });
+      }
+    }
+    const done = { ...next, saved };
+    setForm(done);
+    return done;
+  }
+  async function publishBoth(current: Page) {
+    const saved = { ...current.saved };
+    for (const locale of LOCALES) {
+      const { item } = saved[locale];
+      if (waits(item)) {
+        await publish(current.kind, saved[locale]);
+        // The published entry has a new revision, which a retry would need.
+        saved[locale] = await load(current.kind, item);
+        setForm({ ...current, saved: { ...saved } });
+      }
+    }
+  }
   async function submit(current: Editing, action: "save" | "preview" | "publish") {
     if (Object.keys(problemsOf(current)).length) {
-      if (action === "save" && !current.saved && current.kind === "projects") {
+      if (action === "save" && current.kind === "projects" && !current.saved) {
         saveOnDevice(current.data, current.localKey);
         return;
       }
@@ -468,13 +523,11 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
       return;
     }
     if (action === "publish") {
-      const what =
-        current.kind === "projects"
-          ? "O projeto fica visível em português e inglês."
-          : "A página em " + language(pageLocale).toLowerCase() + " é atualizada.";
       const yes = await confirm({
         title: "Publicar no site?",
-        description: (activity.failed ? "Há fotografias que não foram enviadas. " : "") + what,
+        description:
+          (activity.failed ? "Há fotografias que não foram enviadas. " : "") +
+          "As alterações ficam visíveis em português e inglês.",
         action: "Publicar",
       });
       if (!yes) {
@@ -482,33 +535,20 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
       }
     }
     commit(async () => {
-      let { saved } = current;
+      let done = current;
       // A saved draft can still hold a placeholder. Try once more before it is public.
       const retry =
         action === "publish" && current.kind !== "site_copy" && hasPlaceholder(current.data);
-      if (!saved || dirty || retry) {
-        const next = await described(current);
-        // Only a new project needs an address, and it must differ from the current ones.
-        const slug =
-          next.kind === "projects" && !saved
-            ? projectSlug(next.data.title, await entries("projects"))
-            : "";
-        saved = await save(next.kind, saved, next.data, slug);
-        setForm({ ...next, saved, localKey: undefined });
+      if (dirty || !savedIn(current).length || retry) {
+        done = current.kind === "projects" ? await saveProject(current) : await saveBoth(current);
         setDirty(false);
-        if (!current.saved) {
-          renamed({ view: "project", id: saved.item.slug ?? saved.item.id });
-        }
-        if (current.localKey) {
-          try {
-            localStorage.removeItem(current.localKey);
-          } catch {
-            setError("A cópia deste dispositivo continua guardada.");
-          }
-        }
       }
       if (action === "publish") {
-        await publish(current.kind, saved);
+        if (done.kind !== "projects") {
+          await publishBoth(done);
+        } else if (done.saved) {
+          await publish("projects", done.saved);
+        }
         toast.success("Publicado");
         saving.current = false;
         history.leave({ view: tab });
@@ -523,24 +563,11 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
   }
   const page =
     form && form.kind !== "projects"
-      ? pages.find((p) => p.slug === form.saved?.item.slug)
+      ? pages.find((p) => p.slug === form.saved.pt.item.slug)
       : undefined;
   const title = form?.kind === "projects" ? form.data.title || "Novo projeto" : page?.title;
-  async function switchPage(locale: Locale) {
-    const item = page?.[locale];
-    if (!page || !item || locale === pageLocale) {
-      return;
-    }
-    if (await canLeave("Mudar de idioma sem guardar?", "Mudar de idioma")) {
-      // The same page in another language, so it adds no step to go back through.
-      history.replace({ view: "page", id: page.slug, locale });
-    }
-  }
-  const pending =
-    dirty ||
-    !form?.saved ||
-    form.saved.item.status !== "published" ||
-    !!form.saved.item.draftRevisionId;
+  const stored = form ? savedIn(form) : [];
+  const pending = dirty || !stored.length || stored.some(({ item }) => waits(item));
   // The browser lists these in its history.
   const tabTitle = (title ?? (tab === "pages" ? "Páginas" : "Projetos")) + " · a de alma";
   useEffect(() => {
@@ -558,7 +585,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
     <>
       <Button
         variant="outline"
-        disabled={busy || activity.uploading || (!dirty && !!form.saved)}
+        disabled={busy || activity.uploading || (!dirty && stored.length > 0)}
         onClick={() => void submit(form, "save")}
       >
         Guardar
@@ -746,16 +773,13 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
             ) : (
               <ul className="border-t">
                 {pages.map((entry) => {
-                  const item = entry.pt ?? entry.en;
                   return (
                     <li key={entry.slug} className="border-b">
                       <button
                         type="button"
                         className={FULL_ROW + " min-h-20"}
-                        disabled={busy || !item}
-                        onClick={() =>
-                          item && visit({ view: "page", id: entry.slug, locale: item.locale })
-                        }
+                        disabled={busy || !entry.pt || !entry.en}
+                        onClick={() => visit({ view: "page", id: entry.slug })}
                       >
                         <span className="min-w-0 flex-1 text-lg">{entry.title}</span>
                         <PageStatus pt={entry.pt} en={entry.en} />
@@ -768,28 +792,20 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
           </>
         ) : (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-4 pb-8">
-              <div className="flex min-w-0 flex-wrap items-center gap-3">
-                <h1
-                  ref={heading}
-                  tabIndex={-1}
-                  className="text-4xl tracking-tight wrap-anywhere outline-none"
-                >
-                  {title}
-                </h1>
-                {form.saved ? (
-                  <Status item={form.saved.item} />
-                ) : (
-                  <Badge variant="outline">Novo</Badge>
-                )}
-              </div>
-              {page && (
-                <LanguageToggle
-                  locale={pageLocale}
-                  select={(locale) => void switchPage(locale)}
-                  disabled={busy}
-                  missing={!page.en ? "en" : !page.pt ? "pt" : undefined}
-                />
+            <div className="flex flex-wrap items-center gap-3 pb-8">
+              <h1
+                ref={heading}
+                tabIndex={-1}
+                className="text-4xl tracking-tight wrap-anywhere outline-none"
+              >
+                {title}
+              </h1>
+              {form.kind !== "projects" ? (
+                <PageStatus pt={form.saved.pt.item} en={form.saved.en.item} />
+              ) : form.saved ? (
+                <Status item={form.saved.item} />
+              ) : (
+                <Badge variant="outline">Novo</Badge>
               )}
             </div>
             <fieldset key={form.session} className="min-w-0" disabled={busy}>
@@ -807,8 +823,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                 />
               ) : form.kind === "pages" ? (
                 <PageForm
-                  about={form.saved?.item.slug === "about"}
-                  locale={pageLocale}
+                  about={form.saved.pt.item.slug === "about"}
                   data={form.data}
                   problems={problems}
                   change={(next) =>
@@ -819,7 +834,6 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                 />
               ) : (
                 <SiteForm
-                  locale={pageLocale}
                   data={form.data}
                   problems={problems}
                   change={(next) =>
@@ -836,7 +850,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
             {preview && form.saved && (
               <Preview
                 kind={form.kind}
-                saved={form.saved}
+                saved={form.kind === "projects" ? { pt: form.saved, en: form.saved } : form.saved}
                 close={() => shown.current && history.leave({ ...shown.current, preview: false })}
               />
             )}

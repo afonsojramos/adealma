@@ -10,8 +10,8 @@ const places: Array<Place> = [
   { view: "project", id: "casas-da-matriz" },
   { view: "project", id: "casas-da-matriz", preview: true },
   { view: "draft", id: "0b6c & =?" },
-  { view: "page", id: "about", locale: "pt" },
-  { view: "page", id: "about", locale: "en", preview: true },
+  { view: "page", id: "about" },
+  { view: "page", id: "about", preview: true },
 ];
 
 it("gives every place an address that leads back to it", () => {
@@ -25,13 +25,14 @@ it("gives every place an address that leads back to it", () => {
 it("falls back to the projects for an address it does not know", () => {
   expect(placeAt("?ver=outra&x=1")).toEqual({ view: "projects" });
   expect(placeAt("?projeto=")).toEqual({ view: "projects" });
-  expect(placeAt("?pagina=about&idioma=fr")).toMatchObject({ locale: "pt" });
+  // Addresses from when each language had its own.
+  expect(placeAt("?pagina=about&idioma=en")).toEqual({ view: "page", id: "about" });
 });
 
-it("treats a preview as the same form, but not another language or project", () => {
+it("treats a preview as the same form, but not another project or page", () => {
   const [project, preview] = [places[3], places[4]];
   expect(sameForm(project, preview)).toBe(true);
   expect(sameForm(project, { view: "project", id: "casa-do-pescador" })).toBe(false);
-  expect(sameForm(places[6], { view: "page", id: "about", locale: "en" })).toBe(false);
+  expect(sameForm(places[6], { view: "page", id: "projects" })).toBe(false);
   expect(places.filter(isList)).toEqual([{ view: "projects" }, { view: "pages" }]);
 });
