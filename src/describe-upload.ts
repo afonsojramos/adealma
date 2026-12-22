@@ -92,9 +92,9 @@ export async function describeUpload(request: Request, role: number | undefined,
       const status = response.status === 500 ? 502 : response.status;
       return new Response(null, { status, headers });
     }
-    const payload = await bounded(response.json());
+    const payload = await bounded(response.text());
     try {
-      const content = completion.parse(payload).choices[0].message.content;
+      const content = completion.parse(JSON.parse(payload)).choices[0].message.content;
       return Response.json(descriptions.parse(JSON.parse(content)), { headers });
     } catch {
       return new Response(null, { status: 502, headers });
