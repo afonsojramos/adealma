@@ -21,7 +21,9 @@ const copy = await getCopy(Astro.locals, locale);
   <Navbar locale={locale} />
   <h1 class="text-primary-100">{`${copy.site_name} - ${copy.site_slogan}`}</h1>
   <main class="flex flex-col">
-    <div class="h-screen grow">
+    {/* The letters are fixed to the screen. Clip them to this section, or they show
+        below the footer when the page bounces. The top stays open for that bounce. */}
+    <div class="h-screen grow [clip-path:inset(-100vh_0_0)]">
       <Banner />
     </div>
     <div class="flex w-full flex-col bg-primary-100">
