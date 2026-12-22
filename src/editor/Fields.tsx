@@ -247,11 +247,13 @@ export function PageForm({
           <Button
             variant="outline"
             className="self-start"
+            aria-invalid={!!problems.paragraphs}
+            aria-describedby={problems.paragraphs ? "no-paragraphs" : undefined}
             onClick={() => edit((latest) => [...latest, { pt: "", en: "" }])}
           >
             <PlusIcon /> Adicionar parágrafo
           </Button>
-          <FieldError>{problems.paragraphs}</FieldError>
+          <FieldError id="no-paragraphs">{problems.paragraphs}</FieldError>
         </div>
       </Section>
       {about && <Photos data={data} change={change} {...photos} />}

@@ -1,6 +1,5 @@
 import { z } from "astro/zod";
 
-import type { Locale } from "../i18n/ui";
 import type { PhotoSet } from "./gallery";
 import type { Photo, Slide } from "./model";
 import { cover } from "./model";
@@ -53,12 +52,13 @@ function lacksAlt(photo: Photo, title: string) {
   const alt = photo.alt.trim().toLowerCase();
   return !alt || !!photo.meta?.altFallback || alt === title.trim().toLowerCase();
 }
-/** Only projects keep both languages on one photo. */
-const lacksEnglish = (photo: Photo, locale?: Locale) => !locale && !photo.meta?.altEn?.trim();
+const lacksEnglish = (photo: Photo) => !photo.meta?.altEn?.trim();
 
-/** Whether a title still stands in for a description that could not be written. */
+/** Whether either language still waits for a description that could not be written. */
 export function hasPlaceholder({ images, banner, preview }: PhotoSet) {
-  return [...images.map(cover), banner, preview].some((photo) => photo?.meta?.altFallback);
+  return [...images.map(cover), banner, preview].some(
+    (photo) => photo && (photo.meta?.altFallback || lacksEnglish(photo)),
+  );
 }
 
 const DEADLINE = 20_000;
@@ -68,11 +68,7 @@ const AT_ONCE = 3;
  * editor, so a photo the model cannot describe in time takes the title instead
  * of holding up the save.
  */
-export async function withDescriptions<T extends PhotoSet>(
-  data: T,
-  title: string,
-  locale?: Locale,
-): Promise<T> {
+export async function withDescriptions<T extends PhotoSet>(data: T, title: string): Promise<T> {
   // EmDash keeps a gallery description on both the row and its image. Use
   // whichever one somebody wrote before asking the model.
   function written(slide: Slide): Photo {
@@ -82,7 +78,7 @@ export async function withDescriptions<T extends PhotoSet>(
   const photos = [...data.images.map(written), data.banner, data.preview];
   const waiting = new Set(
     photos.flatMap((photo) =>
-      photo && (lacksAlt(photo, title) || lacksEnglish(photo, locale)) ? [photo.src] : [],
+      photo && (lacksAlt(photo, title) || lacksEnglish(photo)) ? [photo.src] : [],
     ),
   );
   if (!waiting.size && data.images.every((slide) => written(slide).alt === slide.alt)) {
@@ -121,9 +117,9 @@ export async function withDescriptions<T extends PhotoSet>(
         : photo;
     }
     // Fill each language on its own. One written by hand always stays.
-    const alt = missing ? result[locale ?? "pt"] : photo.alt;
+    const alt = missing ? result.pt : photo.alt;
     const meta = { ...photo.meta, altFallback: undefined };
-    return lacksEnglish(photo, locale)
+    return lacksEnglish(photo)
       ? { ...photo, alt, meta: { ...meta, altEn: result.en } }
       : { ...photo, alt, meta };
   }
