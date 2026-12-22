@@ -7,14 +7,15 @@ import { Input } from "@/editor/ui/input";
 import { Textarea } from "@/editor/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/editor/ui/toggle-group";
 
-import type { Locale } from "../i18n/ui";
 import { move } from "./gallery";
 import type { Change } from "./gallery";
-import type { PageFields, Problems, ProjectFields, SiteFields } from "./model";
+import type { Problems, ProjectFields } from "./model";
 import { states } from "./model";
 import Photos from "./Photos";
 import type { Activity } from "./Photos";
 import { Section } from "./Section";
+import { LOCALES, SITE_TEXTS } from "./translations";
+import type { Both, PageTexts, SiteTexts } from "./translations";
 
 interface Props<T> {
   data: T;
@@ -26,6 +27,7 @@ interface Props<T> {
 
 function Text({
   label,
+  about,
   value,
   onChange,
   problem,
@@ -34,6 +36,8 @@ function Text({
   ...input
 }: {
   label: string;
+  /** Names the field for screen readers when its label is only a language. */
+  about?: string;
   value: string;
   onChange: (value: string) => void;
   problem?: string;
@@ -51,7 +55,10 @@ function Text({
   };
   return (
     <Field data-invalid={!!problem} className={input.className}>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <FieldLabel htmlFor={id}>
+        {label}
+        {about && <span className="sr-only">, {about}</span>}
+      </FieldLabel>
       {rows ? (
         <Textarea
           {...shared}
@@ -120,7 +127,7 @@ export function ProjectForm({ data, change, problems, ...photos }: Props<Project
       </Section>
       <Photos project data={data} change={change} problems={problems} {...photos} />
       <Section title="Descrição" hint="O texto que apresenta o projeto, nas duas línguas do site.">
-        <div className="grid gap-5 xl:grid-cols-2">
+        <div className="grid gap-5 md:grid-cols-2">
           <Text label="Português" lang="pt-PT" rows={7} {...field("description_pt")} />
           <Text label="Inglês" lang="en" rows={7} {...field("description_en")} />
         </div>
@@ -129,45 +136,90 @@ export function ProjectForm({ data, change, problems, ...photos }: Props<Project
   );
 }
 
+/** The same text in both languages, next to each other when there is room. */
+function Pair({
+  title,
+  name,
+  text,
+  change,
+  problems,
+  rows,
+  hint,
+  children,
+}: {
+  title: string;
+  name: string;
+  text: Both<string>;
+  change: (text: Both<string>) => void;
+  problems: Problems;
+  rows?: number;
+  hint?: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div role="group" aria-label={title} className="flex flex-col gap-3">
+      <div className="flex min-h-9 items-center justify-between">
+        <h3>{title}</h3>
+        {children}
+      </div>
+      <div className="grid gap-5 md:grid-cols-2">
+        {LOCALES.map((locale) => (
+          <Text
+            key={locale}
+            label={locale === "pt" ? "Português" : "Inglês"}
+            about={title.toLowerCase()}
+            lang={locale === "pt" ? "pt-PT" : "en"}
+            rows={rows}
+            value={text[locale]}
+            problem={problems[name + "-" + locale]}
+            onChange={(value) => change({ ...text, [locale]: value })}
+          />
+        ))}
+      </div>
+      {hint && <FieldDescription>{hint}</FieldDescription>}
+    </div>
+  );
+}
+
 export function PageForm({
   data,
   change,
   problems,
   about,
-  locale,
   ...photos
-}: Props<PageFields> & { about: boolean; locale: Locale }) {
+}: Props<PageTexts> & { about: boolean }) {
   const rows = data.paragraphs;
-  const lang = locale === "en" ? "en" : "pt-PT";
-  const set = (paragraphs: PageFields["paragraphs"]) => change({ paragraphs });
+  // Typing in one language must not undo what just changed in the other.
+  const edit = (update: (rows: PageTexts["paragraphs"]) => PageTexts["paragraphs"]) =>
+    change((latest) => ({ paragraphs: update(latest.paragraphs) }));
   return (
     <>
-      <Section title="Texto">
-        <div className="flex flex-col gap-6">
-          <Text
-            label="Título"
-            lang={lang}
-            value={data.title}
-            problem={problems.title}
-            onChange={(title) => change({ title })}
+      <Section title="Texto" hint="Cada texto nas duas línguas do site.">
+        <div className="flex flex-col gap-8">
+          <Pair
+            title="Título"
+            name="title"
+            text={data.title}
+            problems={problems}
+            change={(title) => change({ title })}
           />
           {rows.map((row, i) => (
-            <div key={i} className="flex flex-col gap-2">
-              <Text
-                label={"Parágrafo " + (i + 1)}
-                lang={lang}
-                rows={4}
-                value={row.text}
-                problem={problems["paragraph-" + i]}
-                onChange={(text) => set(rows.with(i, { text }))}
-              />
-              <div className="flex justify-end gap-1">
+            <Pair
+              key={i}
+              title={"Parágrafo " + (i + 1)}
+              name={"paragraph-" + i}
+              rows={5}
+              text={row}
+              problems={problems}
+              change={(text) => edit((latest) => latest.with(i, text))}
+            >
+              <div className="flex gap-1">
                 <Button
                   size="icon-sm"
                   variant="ghost"
                   aria-label={"Subir parágrafo " + (i + 1)}
                   disabled={!i}
-                  onClick={() => set(move(rows, i, i - 1))}
+                  onClick={() => edit((latest) => move(latest, i, i - 1))}
                 >
                   <ArrowUpIcon />
                 </Button>
@@ -176,7 +228,7 @@ export function PageForm({
                   variant="ghost"
                   aria-label={"Descer parágrafo " + (i + 1)}
                   disabled={i === rows.length - 1}
-                  onClick={() => set(move(rows, i, i + 1))}
+                  onClick={() => edit((latest) => move(latest, i, i + 1))}
                 >
                   <ArrowDownIcon />
                 </Button>
@@ -185,17 +237,17 @@ export function PageForm({
                   variant="ghost"
                   aria-label={"Retirar parágrafo " + (i + 1)}
                   disabled={rows.length === 1}
-                  onClick={() => set(rows.toSpliced(i, 1))}
+                  onClick={() => edit((latest) => latest.toSpliced(i, 1))}
                 >
                   <Trash2Icon />
                 </Button>
               </div>
-            </div>
+            </Pair>
           ))}
           <Button
             variant="outline"
             className="self-start"
-            onClick={() => set([...rows, { text: "" }])}
+            onClick={() => edit((latest) => [...latest, { pt: "", en: "" }])}
           >
             <PlusIcon /> Adicionar parágrafo
           </Button>
@@ -207,30 +259,33 @@ export function PageForm({
   );
 }
 
+const SITE_FIELDS = {
+  site_name: { title: "Nome do site" },
+  site_slogan: { title: "Slogan" },
+  description: {
+    title: "Texto da página inicial",
+    rows: 7,
+    hint: "Também aparece nos resultados dos motores de pesquisa.",
+  },
+};
 export function SiteForm({
   data,
   change,
   problems,
-  locale,
-}: Pick<Props<SiteFields>, "data" | "change" | "problems"> & { locale: Locale }) {
-  const lang = locale === "en" ? "en" : "pt-PT";
-  const field = (key: "site_name" | "site_slogan" | "description") => ({
-    lang,
-    value: data[key],
-    problem: problems[key],
-    onChange: (value: string) => change({ [key]: value }),
-  });
+}: Pick<Props<SiteTexts>, "data" | "change" | "problems">) {
   return (
-    <Section title="Identidade">
-      <div className="flex flex-col gap-5">
-        <Text label="Nome do site" {...field("site_name")} />
-        <Text label="Slogan" {...field("site_slogan")} />
-        <Text
-          label="Texto da página inicial"
-          rows={6}
-          hint="Também aparece nos resultados dos motores de pesquisa."
-          {...field("description")}
-        />
+    <Section title="Identidade" hint="Cada texto nas duas línguas do site.">
+      <div className="flex flex-col gap-8">
+        {SITE_TEXTS.map((name) => (
+          <Pair
+            key={name}
+            {...SITE_FIELDS[name]}
+            name={name}
+            text={data[name]}
+            problems={problems}
+            change={(text) => change({ [name]: text })}
+          />
+        ))}
       </div>
     </Section>
   );

@@ -159,29 +159,6 @@ export function projectProblems(data: ProjectFields): Problems {
   }
   return problems;
 }
-export function pageProblems(data: PageFields): Problems {
-  const problems: Problems = {};
-  if (!data.title.trim()) {
-    problems.title = "Indique o título.";
-  }
-  if (!data.paragraphs.length) {
-    problems.paragraphs = "Escreva pelo menos um parágrafo.";
-  }
-  for (const [i, { text: paragraph }] of data.paragraphs.entries()) {
-    if (!paragraph.trim()) {
-      problems["paragraph-" + i] = "Escreva o texto ou retire o parágrafo.";
-    }
-  }
-  return problems;
-}
-export function siteProblems(data: SiteFields): Problems {
-  return {
-    ...(!data.site_name.trim() && { site_name: "Indique o nome do site." }),
-    ...(!data.site_slogan.trim() && { site_slogan: "Indique o slogan." }),
-    ...(!data.description.trim() && { description: "Escreva o texto da página inicial." }),
-  };
-}
-
 const pageDefinitions = [
   { slug: "site-copy", kind: "site_copy", title: "Início e identidade" },
   { slug: "projects", kind: "pages", title: "Introdução aos projetos" },

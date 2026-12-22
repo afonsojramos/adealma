@@ -80,11 +80,6 @@ export function useHistory({
       window.history.pushState({ at: at.current, returns }, "", addressOf(place));
       arrive(place);
     },
-    /** Swap one place for another without adding a step to go back through. */
-    replace(place: Place) {
-      rename(place);
-      arrive(place);
-    },
     /** Leave for the place this was opened from. The caller has already asked. */
     leave(fallback: Place) {
       if (entry().returns) {

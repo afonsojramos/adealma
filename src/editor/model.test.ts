@@ -6,7 +6,6 @@ import {
   media,
   projectFields,
   projectProblems,
-  pageProblems,
   projectSlug,
   itemSchema,
 } from "./model";
@@ -67,17 +66,6 @@ describe("Project editing", () => {
   it("never asks an editor for a photo description", () => {
     const blank = { ...first, alt: "", image: { ...first.image, alt: "" } };
     expect(projectProblems({ ...house, images: [blank], banner: blank.image })).toEqual({});
-    expect(
-      pageProblems({ title: "Sobre", paragraphs: [{ text: "Olá" }], images: [blank] }),
-    ).toEqual({});
-  });
-  it("points at the paragraph that is empty", () => {
-    const data = { title: "Sobre", paragraphs: [{ text: "Olá" }, { text: " " }], images: [] };
-    expect(Object.keys(pageProblems(data))).toEqual(["paragraph-1"]);
-    expect(Object.keys(pageProblems({ title: "", paragraphs: [], images: [] }))).toEqual([
-      "title",
-      "paragraphs",
-    ]);
   });
 });
 
