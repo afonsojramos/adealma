@@ -59,7 +59,7 @@ async function unwrap(response: Response) {
     if (response.status === 403) {
       throw new Error("Não tem permissão para fazer esta alteração.");
     }
-    throw new Error("Não foi possível concluir o pedido. Verifique os campos e tente novamente.");
+    throw new Error("Não foi possível concluir o pedido. Tente novamente.");
   }
   return z.object({ data: z.unknown() }).parse(result).data;
 }
@@ -156,13 +156,6 @@ export async function publish(collection: Collection, current: Saved) {
   }
   await request(entryPath(collection, current.item, "/publish"), "POST", { _rev: current._rev });
 }
-export function fileProblem(file: File) {
-  if (!/^image\/(jpeg|png|webp|avif)$/.test(file.type)) {
-    return "Escolha uma imagem JPEG, PNG, WebP ou AVIF.";
-  }
-  return file.size > 50 * 1024 * 1024 ? "Escolha uma fotografia com menos de 50 MB." : "";
-}
-
 const STALLED = 60_000;
 // fetch cannot report upload progress. Limit the time without progress, not the
 // total, so a large photo on a slow connection can still finish.

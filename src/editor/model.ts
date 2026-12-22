@@ -21,9 +21,8 @@ export const media = z
       .looseObject({
         storageKey: z.string().optional(),
         altEn: z.string().optional(),
-        // Set on a photo chosen for the list or the end of the page, so it
-        // stays there even while it is also first in the gallery.
-        pinned: z.boolean().optional().catch(undefined),
+        // The project name stands in when no description could be generated.
+        altFallback: z.boolean().optional().catch(undefined),
         // This reaches an image URL. Unreadable framing falls back to automatic.
         focus: z.object({ x: axis, y: axis }).optional().catch(undefined),
       })
@@ -125,54 +124,62 @@ export function cover(slide: Slide) {
   return { ...slide.image, alt: slide.alt };
 }
 
-export function pinned(photo: Photo): Photo {
-  return { ...photo, meta: { ...photo.meta, pinned: true } };
-}
-
-// The first slide is the cover. Persist both crops using the same media reference.
-// A pinned or different image in a slot is an intentional override. Pin older
-// overrides on opening, before reordering can make one look automatic.
-export function editProject(data: ProjectFields): ProjectFields {
-  const first = data.images[0];
-  function override(image: Photo | null | undefined) {
-    const automatic = !!first && !image?.meta?.pinned && sameImage(image, cover(first));
-    return image && !automatic ? pinned(image) : undefined;
+export type Problems = Partial<Record<string, string>>;
+/** What still has to be filled in, by field. Descriptions of photos are never asked for. */
+export function projectProblems(data: ProjectFields): Problems {
+  const problems: Problems = {};
+  if (!data.title.trim()) {
+    problems.title = "Indique o nome do projeto.";
   }
-  return {
-    ...data,
-    banner: override(data.banner),
-    preview: override(data.preview),
-  };
-}
-export function projectData(data: ProjectFields) {
-  const first = data.images[0];
-  const automatic = first ? cover(first) : undefined;
-  return { ...data, banner: data.banner ?? automatic, preview: data.preview ?? automatic };
-}
-
-export function projectProblem(data: ProjectFields) {
-  if (!data.title.trim() || !data.location.trim()) {
-    return "Indique o nome e a localização do projeto.";
+  if (!data.location.trim()) {
+    problems.location = "Indique a localização.";
   }
-  if (!/^\d{4}$/.test(data.date) || (data.end_date && !/^\d{4}$/.test(data.end_date))) {
-    return "Indique o ano com quatro algarismos.";
+  if (!/^\d{4}$/.test(data.date)) {
+    problems.date = "Indique o ano com quatro algarismos.";
   }
-  if (data.end_date && data.end_date < data.date) {
-    return "O ano de conclusão não pode ser anterior ao ano de início.";
+  if (data.end_date && !/^\d{4}$/.test(data.end_date)) {
+    problems.end_date = "Indique o ano com quatro algarismos.";
+  } else if (data.end_date && data.end_date < data.date) {
+    problems.end_date = "Não pode ser anterior ao ano de início.";
+  }
+  if (!data.preview) {
+    problems.preview = "Adicione a fotografia da lista de projetos.";
+  }
+  if (!data.banner) {
+    problems.banner = "Adicione a fotografia do final da página.";
   }
   if (!data.images.length) {
-    return "Adicione pelo menos uma fotografia.";
+    problems.images = "Adicione pelo menos uma fotografia à galeria.";
   }
-  if (data.images.some((slide) => !slide.alt.trim())) {
-    return "Descreva cada fotografia para quem usa um leitor de ecrã.";
+  if (!data.description_pt.trim()) {
+    problems.description_pt = "Escreva a descrição em português.";
   }
-  if ([data.preview, data.banner].some((image) => image && !image.alt.trim())) {
-    return "Descreva as fotografias personalizadas nos recortes.";
+  if (!data.description_en.trim()) {
+    problems.description_en = "Escreva a descrição em inglês.";
   }
-  if (!data.description_pt.trim() || !data.description_en.trim()) {
-    return "Complete a descrição em português e em inglês.";
+  return problems;
+}
+export function pageProblems(data: PageFields): Problems {
+  const problems: Problems = {};
+  if (!data.title.trim()) {
+    problems.title = "Indique o título.";
   }
-  return "";
+  if (!data.paragraphs.length) {
+    problems.paragraphs = "Escreva pelo menos um parágrafo.";
+  }
+  for (const [i, { text: paragraph }] of data.paragraphs.entries()) {
+    if (!paragraph.trim()) {
+      problems["paragraph-" + i] = "Escreva o texto ou retire o parágrafo.";
+    }
+  }
+  return problems;
+}
+export function siteProblems(data: SiteFields): Problems {
+  return {
+    ...(!data.site_name.trim() && { site_name: "Indique o nome do site." }),
+    ...(!data.site_slogan.trim() && { site_slogan: "Indique o slogan." }),
+    ...(!data.description.trim() && { description: "Escreva o texto da página inicial." }),
+  };
 }
 
 const pageDefinitions = [
@@ -214,9 +221,6 @@ function image(value: Photo | null | undefined) {
   const focus = value?.meta?.focus;
   return value ? [value.src, value.alt, value.meta?.altEn, focus?.x, focus?.y] : null;
 }
-export function sameImage(a: Photo | null | undefined, b: Photo | null | undefined) {
-  return JSON.stringify(image(a)) === JSON.stringify(image(b));
-}
 function slides(rows: Array<Slide>) {
   return rows.map((row) => image(cover(row)));
 }
@@ -236,8 +240,6 @@ export function editableValues(kind: Collection, fields: object) {
       slides(p.images),
       image(p.banner),
       image(p.preview),
-      !!p.banner?.meta?.pinned,
-      !!p.preview?.meta?.pinned,
     ];
   }
   if (kind === "pages") {

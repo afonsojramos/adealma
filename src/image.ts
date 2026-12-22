@@ -25,6 +25,23 @@ export const SLOTS = {
 export type Slot = keyof typeof SLOTS;
 
 /**
+ * The size an upload has to cover in each slot. Small slots keep twice their
+ * delivered size for sharp screens, and the banner is already full width.
+ */
+const UPLOADS: Record<Slot, { width: number; height: number }> = {
+  banner: SLOTS.banner,
+  carousel: { width: 1640, height: 1240 },
+  preview: { width: 810, height: 1260 },
+};
+
+/** Shrink a photo until it just covers its slot, whatever its shape. Never enlarge it. */
+export function uploadSize(slot: Slot, width: number, height: number) {
+  const target = UPLOADS[slot];
+  const scale = Math.min(1, Math.max(target.width / width, target.height / height));
+  return { width: Math.round(width * scale), height: Math.round(height * scale) };
+}
+
+/**
  * The part of a photo to keep, from 0 (left, top) to 1 (right, bottom).
  * Cloudflare's `gravity=XxY` and CSS `object-position` divide the cropped-off
  * area in the same proportion, so one value frames a photo in every slot.

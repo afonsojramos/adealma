@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { entries, failure, fileProblem, publish, read, save, uploadPhoto } from "./api";
+import { entries, failure, publish, read, save, uploadPhoto } from "./api";
 import type { Saved } from "./model";
 
 const saved: Saved = {
@@ -161,10 +161,6 @@ describe("Photo uploads", () => {
     FakeXhr.last.responseText = "<html>";
     FakeXhr.last.dispatchEvent(new Event("load"));
     expect(await signedOut).toContain("sessão");
-  });
-  it("refuses files the site cannot use before sending them", () => {
-    expect(fileProblem(file)).toBe("");
-    expect(fileProblem(new File(["x"], "a.heic", { type: "image/heic" }))).toContain("JPEG");
   });
 });
 

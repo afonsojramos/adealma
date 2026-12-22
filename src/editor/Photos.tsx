@@ -1,246 +1,263 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
-
-import type { Locale } from "../i18n/ui";
-import { failure, fileProblem, uploadPhoto } from "./api";
-import { describePhoto } from "./descriptions";
-import type { Descriptions } from "./descriptions";
 import {
-  applyDescription,
-  editSlide,
-  editSlot,
-  isDescribing,
-  isWanted,
-  move,
-  movedIndex,
-  photoKeys,
-  photosIn,
-  relocated,
-  requeued,
-  slotPhoto,
-} from "./gallery";
-import type { Change, CropSlot, DescribeJob, PhotoSet, Place, Upload } from "./gallery";
-import type { Photo, Slide } from "./model";
-import { cover, pinned, sameImage } from "./model";
-import PhotoPanel, { Crop } from "./PhotoPanel";
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  CropIcon,
+  EllipsisIcon,
+  ImagePlusIcon,
+  RefreshCwIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { toast } from "sonner";
 
-/** Work that saving would leave behind. */
+import { Button } from "@/editor/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/editor/ui/dropdown-menu";
+import { FieldError } from "@/editor/ui/field";
+import { Progress } from "@/editor/ui/progress";
+
+import type { Slot } from "../image";
+import { Crop, FramingDialog, shape } from "./Crop";
+import { move, photoKeys, withFocus } from "./gallery";
+import type { Change, MainSlot, PhotoSet, Upload } from "./gallery";
+import type { Problems, Slide } from "./model";
+import { cover } from "./model";
+import { Section } from "./Section";
+import { useUploads } from "./useUploads";
+
+/** Uploads that saving or leaving would drop. */
 export interface Activity {
   uploading: boolean;
   failed: boolean;
-  generating: boolean;
 }
-export const IDLE: Activity = { uploading: false, failed: false, generating: false };
-
-type Undo =
-  | { kind: "slide"; slide: Slide; index: number }
-  | { kind: "slot"; slot: CropSlot; photo: Photo | null | undefined };
+export const IDLE: Activity = { uploading: false, failed: false };
 
 interface Props {
   data: PhotoSet;
   change: Change<PhotoSet>;
   onActivity: (activity: Activity) => void;
   disabled: boolean;
-  /** Only projects have a list photo, a final photo and shared translations. */
+  problems?: Problems;
+  /** Only projects have photos outside the gallery. */
   project?: boolean;
-  locale?: Locale;
 }
 
-const ACCEPT = "image/jpeg,image/png,image/webp,image/avif";
-const SLOT_NAMES = { preview: "Lista de projetos", banner: "Final da página" };
+const MAIN = {
+  preview: {
+    title: "Lista de projetos",
+    hint: "Vertical. Aparece ao passar o rato sobre o projeto.",
+  },
+  banner: { title: "Final da página", hint: "Horizontal. Ocupa toda a largura do ecrã." },
+};
 const hasFiles = (e: { dataTransfer: DataTransfer | null }) =>
   !!e.dataTransfer?.types.includes("Files");
 
-function FilePicker({
-  label,
+const ACCEPT = "image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif";
+
+function MenuButton({ label }: { label: string }) {
+  return (
+    <DropdownMenuTrigger
+      render={
+        <Button
+          size="icon-sm"
+          variant="outline"
+          className="absolute top-2 right-2"
+          aria-label={label}
+        />
+      }
+    >
+      <EllipsisIcon />
+    </DropdownMenuTrigger>
+  );
+}
+
+/** A place to drop or choose files, in the shape the photo will have. */
+function Dropzone({
   slot,
+  label,
+  hint,
+  multiple = false,
+  disabled,
+  invalid = false,
   onFiles,
 }: {
+  slot: Slot;
   label: string;
-  slot?: CropSlot;
-  onFiles: (files: Array<File>, slot?: CropSlot) => void;
+  hint?: string;
+  multiple?: boolean;
+  disabled: boolean;
+  invalid?: boolean;
+  onFiles: (files: Array<File>) => void;
 }) {
+  const [over, setOver] = useState(false);
   return (
-    <label className="upload">
-      {label}
+    <label
+      style={{ aspectRatio: shape(slot) }}
+      data-over={over}
+      className={
+        "relative flex w-full flex-col items-center justify-center gap-2 rounded-md border border-dashed p-3 text-center text-sm transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 hover:bg-muted data-[over=true]:border-primary data-[over=true]:bg-muted has-disabled:pointer-events-none has-disabled:opacity-50 " +
+        (invalid ? "border-destructive" : "border-input")
+      }
+      onDragOver={(e) => {
+        if (hasFiles(e) && !disabled) {
+          e.preventDefault();
+          setOver(true);
+        }
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        setOver(false);
+        if (hasFiles(e) && !disabled) {
+          e.preventDefault();
+          onFiles(Array.from(e.dataTransfer.files));
+        }
+      }}
+    >
+      <ImagePlusIcon className="size-5" aria-hidden="true" />
+      <span>{label}</span>
+      {hint && <span className="text-muted-foreground">{hint}</span>}
       <input
         type="file"
+        className="absolute inset-0 size-full opacity-0"
+        aria-invalid={invalid}
         accept={ACCEPT}
-        multiple={!slot}
+        multiple={multiple}
+        disabled={disabled}
         onChange={(e) => {
           const files = Array.from(e.target.files ?? []);
           e.target.value = "";
-          onFiles(files, slot);
+          onFiles(files);
         }}
       />
     </label>
   );
 }
 
-function Chooser({
+function UploadTile({
+  upload,
+  progress,
   slot,
-  images,
-  current,
-  choose,
-  onFiles,
-  close,
+  retry,
+  remove,
 }: {
-  slot: CropSlot;
-  images: Array<Slide>;
-  current: Photo | null | undefined;
-  choose: (photo: Photo | undefined) => void;
-  onFiles: (files: Array<File>, slot?: CropSlot) => void;
-  close: () => void;
+  upload: Upload;
+  /** Null while the file waits for its turn. */
+  progress: number | null;
+  slot: Slot;
+  retry: () => void;
+  remove: () => void;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
-  // The first option follows the gallery, so a photo chosen for itself never selects it.
-  const find = (matches: (slide: Slide) => boolean) =>
-    images.findIndex((slide, i) => i > 0 && matches(slide));
-  const exact = find((slide) => sameImage(cover(slide), current));
-  const chosen = !current
-    ? 0
-    : exact === -1
-      ? find((slide) => slide.image.src === current.src)
-      : exact;
-  // Closing the native dialog returns focus to the button that opened it.
-  const dismiss = () => ref.current?.close();
-  const keys = photoKeys(images);
+  const { file } = upload;
+  const show = useCallback(
+    (image: HTMLImageElement | null) => {
+      const url = URL.createObjectURL(file);
+      if (image) {
+        image.src = url;
+      }
+      return () => URL.revokeObjectURL(url);
+    },
+    [file],
+  );
+  const status =
+    progress === null
+      ? "Em espera…"
+      : progress === 0
+        ? "A preparar…"
+        : progress < 100
+          ? "A enviar…"
+          : "A guardar…";
   return (
-    <dialog ref={ref} className="chooser" aria-labelledby="chooser-title" onClose={close}>
-      <h3 id="chooser-title">Escolher fotografia: {SLOT_NAMES[slot]}</h3>
-      <div className={"choices " + slot}>
-        {images.map((slide, i) => (
-          <button
-            type="button"
-            key={keys[i]}
-            aria-pressed={i === chosen}
-            onClick={() => {
-              choose(i ? cover(slide) : undefined);
-              dismiss();
-            }}
-          >
-            <Crop photo={cover(slide)} slot={slot} />
-            {i ? "Fotografia " + (i + 1) : "Sempre a primeira"}
-          </button>
-        ))}
+    <div
+      style={{ aspectRatio: shape(slot) }}
+      className="relative flex w-full flex-col justify-end overflow-hidden rounded-md bg-muted"
+    >
+      <img
+        ref={show}
+        alt=""
+        className="absolute inset-0 size-full object-cover opacity-40"
+        // Not every browser can show every camera format before it is converted.
+        onError={(e) => {
+          e.currentTarget.hidden = true;
+        }}
+      />
+      <div className="relative flex flex-col gap-2 bg-background/90 p-3 text-sm">
+        {upload.error ? (
+          <>
+            <span role="alert" className="text-destructive">
+              {upload.error}
+            </span>
+            <div className="flex flex-wrap gap-2">
+              {!upload.refused && (
+                <Button size="sm" onClick={retry}>
+                  <RefreshCwIcon /> Tentar novamente
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label={"Ignorar " + upload.file.name}
+                onClick={remove}
+              >
+                Ignorar
+              </Button>
+            </div>
+          </>
+        ) : (
+          <div className="flex items-center gap-2">
+            <div className="flex min-w-0 flex-1 flex-col gap-2">
+              <span>{status}</span>
+              <Progress value={progress ?? 0} aria-label={"Envio de " + upload.file.name} />
+            </div>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={"Cancelar " + upload.file.name}
+              onClick={remove}
+            >
+              <XIcon />
+            </Button>
+          </div>
+        )}
       </div>
-      <div className="tools">
-        <FilePicker
-          label="+ Enviar outra fotografia"
-          slot={slot}
-          onFiles={(files) => {
-            onFiles(files, slot);
-            dismiss();
-          }}
-        />
-        <button type="button" onClick={dismiss}>
-          Cancelar
-        </button>
-      </div>
-    </dialog>
+    </div>
   );
 }
 
-export default function Photos({ data, change, onActivity, disabled, project, locale }: Props) {
+export default function Photos({
+  data,
+  change,
+  onActivity,
+  disabled,
+  problems = {},
+  project = false,
+}: Props) {
   const { images } = data;
-  const [uploads, setUploads] = useState<Array<Upload>>([]);
-  const [progress, setProgress] = useState(0);
-  const [jobs, setJobs] = useState<Array<DescribeJob>>([]);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [undo, setUndo] = useState<Array<Undo>>([]);
-  const [selected, setSelected] = useState(0);
-  const [editing, setEditing] = useState<CropSlot | null>(null);
-  const [choosing, setChoosing] = useState<CropSlot | null>(null);
+  const files = useRef<Partial<Record<MainSlot, HTMLInputElement | null>>>({});
+  const [framing, setFraming] = useState<string | null>(null);
   const [dragged, setDragged] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
-  const [dropping, setDropping] = useState(false);
-  const gallery = useRef<HTMLUListElement>(null);
-  const section = useRef<HTMLElement>(null);
-  const undoButton = useRef<HTMLButtonElement>(null);
-
-  const sending = uploads.find((upload) => !upload.error);
-  const job = jobs.find((row) => isWanted(data, row));
-  const uploading = !!sending;
-  const failed = uploads.some((upload) => upload.error);
-  const generating = !!job;
-  const jobId = job?.id;
-  useEffect(() => {
-    onActivity({ uploading, failed, generating });
-    return () => onActivity(IDLE);
-  }, [uploading, failed, generating, onActivity]);
-
-  const finishUpload = useEffectEvent(({ id, slot }: Upload, slide: Slide) => {
-    if (slot) {
-      setUndo((rows) => [...rows, { kind: "slot", slot, photo: data[slot] }]);
-      change({ [slot]: pinned(cover(slide)) });
-    } else {
+  const { uploads, progress, add, retry, remove } = useUploads(({ slot }, slide) => {
+    if (!slot) {
       change((latest) => ({ images: [...latest.images, slide] }));
-    }
-    setUploads((rows) => rows.filter((row) => row.id !== id));
-    setJobs((rows) => [...rows, { id: crypto.randomUUID(), src: slide.image.src }]);
-  });
-  // Send one file at a time to keep the chosen order and bound memory for
-  // full-resolution phone photos. A failed file waits without holding the rest.
-  useEffect(() => {
-    if (!sending) {
       return;
     }
-    const controller = new AbortController();
-    const { signal } = controller;
-    async function send(upload: Upload) {
-      setProgress(0);
-      try {
-        const slide = await uploadPhoto(upload.file, signal, setProgress);
-        if (!signal.aborted) {
-          finishUpload(upload, slide);
-        }
-      } catch (error_) {
-        if (!signal.aborted) {
-          setUploads((rows) =>
-            rows.map((row) => (row.id === upload.id ? { ...row, error: failure(error_) } : row)),
-          );
-        }
-      }
-    }
-    void send(sending);
-    return () => controller.abort();
-  }, [sending]);
-
-  const describe = useEffectEvent((signal: AbortSignal) =>
-    job ? describePhoto(job.src, signal) : Promise.reject(new Error("No job")),
-  );
-  // Look the job up again, since its photo can move while the model is running.
-  const finishJob = useEffectEvent((id: string, result?: Descriptions) => {
-    const done = jobs.find((row) => row.id === id);
-    if (done && result) {
-      change((latest) => applyDescription(latest, done, result, locale));
-    } else if (done?.replace) {
-      // Blank photos keep a prompt of their own below.
-      setError("Não foi possível gerar a descrição. A anterior foi mantida.");
-    }
-    setJobs((rows) => rows.filter((row) => row.id !== id));
+    replace(slot, slide);
   });
-  // Describe one image at a time without locking the rest of the form.
+  const uploading = uploads.some((upload) => !upload.error);
+  const failed = uploads.some((upload) => upload.error);
+  const report = useEffectEvent(onActivity);
   useEffect(() => {
-    if (!jobId) {
-      return;
-    }
-    const controller = new AbortController();
-    const { signal } = controller;
-    async function generate(id: string) {
-      const result = await describe(signal).catch(() => undefined);
-      if (!signal.aborted) {
-        finishJob(id, result);
-      }
-    }
-    void generate(jobId);
-    return () => controller.abort();
-  }, [jobId]);
+    report({ uploading, failed });
+  }, [uploading, failed]);
+  useEffect(() => () => report(IDLE), []);
 
-  // A file dropped beside the gallery would otherwise replace the editor.
+  // A file dropped beside its target would otherwise replace the editor.
   useEffect(() => {
     function ignore(e: DragEvent) {
       if (hasFiles(e)) {
@@ -255,373 +272,239 @@ export default function Photos({ data, change, onActivity, disabled, project, lo
     };
   }, []);
 
-  function add(files: Array<File>, slot?: CropSlot) {
-    setError("");
-    setUploads((rows) => [
-      ...rows,
-      ...files.map((file) => {
-        const problem = fileProblem(file);
-        const row = { id: crypto.randomUUID(), file, slot };
-        return problem ? { ...row, error: problem, refused: true } : row;
-      }),
-    ]);
-  }
-  function retry(id?: string) {
-    setUploads((rows) => requeued(rows, id));
+  function replace(slot: MainSlot, slide: Slide) {
+    const previous = data[slot];
+    change({ [slot]: cover(slide) });
+    // The shape is fixed, so ask what to keep while the photo is fresh in mind.
+    setFraming(slot);
+    if (previous) {
+      toast("Fotografia substituída", {
+        action: { label: "Anular", onClick: () => change({ [slot]: previous }) },
+      });
+    }
   }
   function reorder(from: number, to: number) {
     change((latest) => ({ images: move(latest.images, from, to) }));
-    setSelected((index) => movedIndex(index, from, to));
-    setJobs((rows) => relocated(rows, (index) => movedIndex(index, from, to)));
-    setNotice("Fotografia na posição " + (to + 1) + " de " + images.length + ".");
   }
-  function remove(index: number) {
-    setUndo((rows) => [...rows, { kind: "slide", slide: images[index], index }]);
+  function take(index: number) {
+    const slide = images[index];
     change((latest) => ({ images: latest.images.toSpliced(index, 1) }));
-    setJobs((rows) =>
-      relocated(rows, (row) => (row === index ? null : row > index ? row - 1 : row)),
-    );
-    setSelected(Math.max(0, Math.min(index, images.length - 2)));
-    setNotice("");
-    // Keep a second press from removing the next photo.
-    requestAnimationFrame(() => undoButton.current?.focus());
-  }
-  function choose(slot: CropSlot, photo: Photo | undefined) {
-    setUndo((rows) => [...rows, { kind: "slot", slot, photo: data[slot] }]);
-    change({ [slot]: photo && pinned(photo) });
-  }
-  function restore(last: Undo) {
-    setUndo((rows) => rows.slice(0, -1));
-    if (last.kind === "slot") {
-      change({ [last.slot]: last.photo });
-      requestAnimationFrame(() =>
-        section.current?.querySelector<HTMLButtonElement>("." + last.slot + " .swap")?.focus(),
-      );
-      return;
-    }
-    const index = Math.min(last.index, images.length);
-    change((latest) => ({ images: latest.images.toSpliced(index, 0, last.slide) }));
-    setJobs((rows) => relocated(rows, (row) => (row >= index ? row + 1 : row)));
-    setSelected(index);
-    requestAnimationFrame(() =>
-      gallery.current?.querySelectorAll<HTMLButtonElement>("button.pick")[index]?.focus(),
-    );
-  }
-  function edit(src: string, apply: (from: PhotoSet) => Partial<PhotoSet>) {
-    change(apply);
-    // Typing cancels a description on its way, unless another photo of the same
-    // file still needs it. Clearing the text later must not bring the job back.
-    const next = { ...data, ...apply(data) };
-    setJobs((rows) => rows.filter((row) => row.src !== src || isWanted(next, row)));
-  }
-  function generate(photo: Photo, place: Place) {
-    const replacing = photo.alt.trim() || photo.meta?.altEn?.trim();
-    if (replacing && !window.confirm("Substituir a descrição atual por uma nova?")) {
-      return;
-    }
-    setError("");
-    setJobs((rows) => [
-      ...rows,
-      {
-        id: crypto.randomUUID(),
-        src: photo.src,
-        replace: { alt: photo.alt, altEn: photo.meta?.altEn, place },
+    toast("Fotografia retirada", {
+      action: {
+        label: "Anular",
+        onClick: () =>
+          change((latest) => ({
+            images: latest.images.toSpliced(Math.min(index, latest.images.length), 0, slide),
+          })),
       },
-    ]);
-  }
-  const describing = (place: Place) => isDescribing(data, jobs, place);
-  function caption(photo: Photo, place: Place) {
-    if (photo.alt.trim()) {
-      return photo.alt;
-    }
-    return describing(place) ? "A gerar descrição…" : <em>Falta a descrição</em>;
-  }
-  function uploadState(upload: Upload) {
-    const share = upload === sending ? Math.round(progress * 100) : 0;
-    return (
-      <div className="state">
-        {upload.error ? (
-          <>
-            <strong>{upload.refused ? "Ficheiro não aceite" : "O envio falhou"}</strong>
-            <span role="alert">{upload.error}</span>
-          </>
-        ) : (
-          <>
-            <span>
-              {upload !== sending ? "Em espera…" : share < 100 ? "A enviar…" : "A guardar…"}
-            </span>
-            <progress max={100} value={share} aria-label={"Envio de " + upload.file.name} />
-          </>
-        )}
-        <span className="file">{upload.file.name}</span>
-        <div className="tools">
-          {upload.error && !upload.refused && (
-            <button type="button" onClick={() => retry(upload.id)}>
-              Tentar novamente
-            </button>
-          )}
-          <button
-            type="button"
-            aria-label={(upload.error ? "Ignorar " : "Cancelar ") + upload.file.name}
-            onClick={() => setUploads((rows) => rows.filter((row) => row.id !== upload.id))}
-          >
-            {upload.error ? "Ignorar" : "Cancelar"}
-          </button>
-        </div>
-      </div>
-    );
+    });
   }
 
   const keys = photoKeys(images);
-  const index = Math.min(selected, images.length - 1);
-  const open = images.length ? cover(images[index]) : undefined;
-  const missing = photosIn(data).filter(
-    ({ photo, place }) => !photo.alt.trim() && !describing(place),
+  const tile = (upload: Upload, slot: Slot) => (
+    <UploadTile
+      upload={upload}
+      slot={slot}
+      progress={progress(upload)}
+      retry={() => retry(upload.id)}
+      remove={() => remove(upload.id)}
+    />
   );
-  const retryable = uploads.filter((upload) => upload.error && !upload.refused);
-  const last = undo.at(-1);
-  const slotUploads = uploads.filter((upload) => upload.slot);
-  // Finishing an upload replaces the photo, so its editor waits for the result.
-  const edited = slotUploads.some(({ slot }) => slot === editing) ? null : editing;
-  const editedPhoto = edited ? slotPhoto(data, edited) : undefined;
-  // An automatic slot has no text of its own, so replace the first photo's.
-  const own = edited && data[edited] ? edited : 0;
+  const framed = keys.indexOf(framing ?? "");
+  const main = framing === "banner" || framing === "preview" ? framing : null;
+  const target = main ? data[main] : images[framed] && cover(images[framed]);
   return (
-    <section
-      ref={section}
-      className={dropping ? "photos dropping" : "photos"}
-      onDragOver={(e) => {
-        if (hasFiles(e) && !disabled) {
-          e.preventDefault();
-          setDropping(true);
-        }
-      }}
-      onDragLeave={(e) => {
-        if (!e.currentTarget.contains(document.elementFromPoint(e.clientX, e.clientY))) {
-          setDropping(false);
-        }
-      }}
-      onDrop={(e) => {
-        setDropping(false);
-        if (hasFiles(e) && !disabled) {
-          e.preventDefault();
-          add(Array.from(e.dataTransfer.files));
-        }
-      }}
-    >
-      <div className="bar">
-        <div>
-          <h2>Fotografias</h2>
-          <p>
-            {project ? "" : "Aparecem entre o primeiro e o segundo parágrafo. "}
-            Escolha uma para a editar
-            <span className="drag-hint"> ou arraste-a para mudar a ordem</span>. As novas recebem
-            uma descrição automática.
-          </p>
-        </div>
-        <FilePicker label="+ Adicionar fotografias" onFiles={add} />
-      </div>
-      <ul className="gallery" ref={gallery}>
-        {images.map((slide, i) => (
-          <li
-            key={keys[i]}
-            draggable={!disabled}
-            className={[
-              i === index ? "on" : "",
-              i === dragged ? "dragged" : "",
-              dragged !== null && i === over && i !== dragged
-                ? i < dragged
-                  ? "before"
-                  : "after"
-                : "",
-            ].join(" ")}
-            onDragStart={(e) => {
-              e.dataTransfer.effectAllowed = "move";
-              // Firefox starts a drag only once it carries data.
-              e.dataTransfer.setData("text/plain", "");
-              setDragged(i);
-            }}
-            onDragOver={(e) => {
-              if (dragged !== null) {
-                e.preventDefault();
-                setOver(i);
-              }
-            }}
-            onDrop={(e) => {
-              if (dragged !== null) {
-                e.preventDefault();
-                if (i !== dragged) {
-                  reorder(dragged, i);
-                }
-              }
-            }}
-            onDragEnd={() => {
-              setDragged(null);
-              setOver(null);
-            }}
-          >
-            <button
-              type="button"
-              className="pick"
-              aria-pressed={i === index}
-              onClick={() => setSelected(i)}
-            >
-              <Crop photo={cover(slide)} slot="carousel" />
-              <span className="number">{i + 1}</span>
-              <span className="caption">{caption(cover(slide), i)}</span>
-            </button>
-            <span className="grip" aria-hidden="true">
-              ⠿
-            </span>
-          </li>
-        ))}
-        {uploads
-          .filter((upload) => !upload.slot)
-          .map((upload) => (
-            <li key={upload.id}>{uploadState(upload)}</li>
-          ))}
-        <li className="drop" aria-hidden="true">
-          Largue fotografias aqui
-        </li>
-      </ul>
-      {retryable.length > 1 && (
-        <div className="tools">
-          <button type="button" onClick={() => retry()}>
-            Tentar enviar todas novamente
-          </button>
-        </div>
-      )}
-      <span className="notice" role="status">
-        {notice}
-      </span>
-      {open && (
-        <PhotoPanel
-          key={keys[index]}
-          photo={open}
-          slot="carousel"
-          title={"Fotografia " + (index + 1)}
-          locale={locale}
-          generating={describing(index)}
-          update={(patch) => edit(open.src, (latest) => editSlide(latest, index, patch))}
-          onGenerate={() => generate(open, index)}
+    <>
+      {project && (
+        <Section
+          title="Fotografias principais"
+          hint="Cada uma tem uma forma fixa. Depois de a enviar, escolha a parte que aparece."
         >
-          <button
-            type="button"
-            disabled={!index}
-            aria-label={"Mover fotografia " + (index + 1) + " para trás"}
-            onClick={() => reorder(index, index - 1)}
-          >
-            ← Mover
-          </button>
-          <button
-            type="button"
-            disabled={index === images.length - 1}
-            aria-label={"Mover fotografia " + (index + 1) + " para a frente"}
-            onClick={() => reorder(index, index + 1)}
-          >
-            Mover →
-          </button>
-          <button type="button" className="remove" onClick={() => remove(index)}>
-            Retirar
-          </button>
-        </PhotoPanel>
-      )}
-      {missing.length > 0 && (
-        <div className="tools" role="status">
-          <span>Faltam descrições. Pode escrevê-las ou gerá-las aqui.</span>
-          <button
-            type="button"
-            onClick={() =>
-              setJobs((rows) => [
-                ...rows,
-                ...Array.from(new Set(missing.map(({ photo }) => photo.src)), (src) => ({
-                  id: crypto.randomUUID(),
-                  src,
-                })),
-              ])
-            }
-          >
-            Gerar descrições em falta
-          </button>
-        </div>
-      )}
-      {error && <p role="alert">{error}</p>}
-      {project && (images.length > 0 || data.banner || data.preview || slotUploads.length > 0) && (
-        <div className="places">
-          <h3>Onde aparecem</h3>
-          <div className="slots">
+          <div className="grid max-w-2xl grid-cols-[minmax(0,1fr)_minmax(0,2.72fr)] gap-x-5 max-sm:grid-cols-1 max-sm:gap-y-8">
             {(["preview", "banner"] as const).map((slot) => {
-              const sent = slotUploads.find((upload) => upload.slot === slot);
-              const photo = slotPhoto(data, slot);
-              const expanded = !!photo && edited === slot;
+              const upload = uploads.find((row) => row.slot === slot);
+              const photo = data[slot];
+              const { title, hint } = MAIN[slot];
               return (
-                <div key={slot} className={slot}>
-                  {sent ? (
-                    uploadState(sent)
+                <div
+                  key={slot}
+                  data-photo={slot}
+                  className={"flex flex-col gap-3 " + (slot === "preview" ? "max-sm:max-w-48" : "")}
+                >
+                  {upload ? (
+                    tile(upload, slot)
                   ) : photo ? (
-                    <Crop photo={photo} slot={slot} />
+                    <div className="relative">
+                      <Crop photo={photo} slot={slot} />
+                      <input
+                        ref={(input) => {
+                          files.current[slot] = input;
+                        }}
+                        type="file"
+                        hidden
+                        accept={ACCEPT}
+                        onChange={(e) => {
+                          const chosen = Array.from(e.target.files ?? []);
+                          e.target.value = "";
+                          add(chosen, slot);
+                        }}
+                      />
+                      <DropdownMenu>
+                        <MenuButton label={"Opções da fotografia: " + title} />
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem onClick={() => files.current[slot]?.click()}>
+                            <RefreshCwIcon /> Substituir
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => setFraming(slot)}>
+                            <CropIcon /> Enquadrar
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
                   ) : (
-                    <div className="state">Sem fotografia</div>
+                    <Dropzone
+                      slot={slot}
+                      label="Adicionar"
+                      disabled={disabled}
+                      invalid={!!problems[slot]}
+                      onFiles={(files) => add(files, slot)}
+                    />
                   )}
-                  <strong>{SLOT_NAMES[slot]}</strong>
-                  <span className="caption">
-                    {data[slot] ? caption(data[slot], slot) : "Segue a primeira fotografia"}
-                  </span>
-                  <div className="tools">
-                    <button
-                      type="button"
-                      className="swap"
-                      disabled={!!sent}
-                      aria-label={"Trocar a fotografia: " + SLOT_NAMES[slot]}
-                      onClick={() => setChoosing(slot)}
-                    >
-                      Trocar
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!!sent || !photo}
-                      aria-expanded={expanded}
-                      aria-label={"Editar a fotografia: " + SLOT_NAMES[slot]}
-                      onClick={() => setEditing(expanded ? null : slot)}
-                    >
-                      {expanded ? "Fechar" : "Editar"}
-                    </button>
+                  <div className="text-sm">
+                    <h3>{title}</h3>
+                    <p className="text-muted-foreground">{hint}</p>
                   </div>
+                  {!photo && !upload && <FieldError>{problems[slot]}</FieldError>}
                 </div>
               );
             })}
           </div>
-          {edited && editedPhoto && (
-            <PhotoPanel
-              key={edited}
-              photo={editedPhoto}
-              slot={edited}
-              title={SLOT_NAMES[edited]}
-              generating={describing(own)}
-              update={(patch) => edit(editedPhoto.src, (latest) => editSlot(latest, edited, patch))}
-              onGenerate={() => generate(editedPhoto, own)}
+        </Section>
+      )}
+      <Section
+        title={project ? "Galeria" : "Fotografias"}
+        hint={
+          project
+            ? "Aparecem no topo da página do projeto. Arraste para mudar a ordem."
+            : "Aparecem entre o primeiro e o segundo parágrafo. Arraste para mudar a ordem."
+        }
+      >
+        <ul className="grid grid-cols-2 gap-4 md:grid-cols-3" aria-label="Fotografias da galeria">
+          {images.map((slide, i) => (
+            <li
+              key={keys[i]}
+              draggable={!disabled}
+              className={
+                "group relative transition-opacity pointer-fine:cursor-grab before:absolute before:inset-y-0 before:w-0.5 before:bg-primary before:opacity-0 " +
+                (i === dragged ? "opacity-40 " : "") +
+                (dragged !== null && i === over && i !== dragged
+                  ? i < dragged
+                    ? "before:-left-[9px] before:opacity-100"
+                    : "before:-right-[9px] before:opacity-100"
+                  : "")
+              }
+              onDragStart={(e) => {
+                e.dataTransfer.effectAllowed = "move";
+                // Firefox starts a drag only once it carries data.
+                e.dataTransfer.setData("text/plain", "");
+                setDragged(i);
+              }}
+              onDragOver={(e) => {
+                if (dragged !== null) {
+                  e.preventDefault();
+                  setOver(i);
+                }
+              }}
+              onDrop={(e) => {
+                if (dragged !== null) {
+                  e.preventDefault();
+                  if (i !== dragged) {
+                    reorder(dragged, i);
+                  }
+                }
+              }}
+              onDragEnd={() => {
+                setDragged(null);
+                setOver(null);
+              }}
+            >
+              <Crop photo={cover(slide)} slot="carousel" />
+              <span className="absolute top-2 left-2 rounded-sm bg-background px-2 text-sm tabular-nums">
+                {i + 1}
+              </span>
+              <DropdownMenu>
+                <MenuButton label={"Opções da fotografia " + (i + 1)} />
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onClick={() => setFraming(keys[i])}>
+                    <CropIcon /> Enquadrar
+                  </DropdownMenuItem>
+                  <DropdownMenuItem disabled={!i} onClick={() => reorder(i, i - 1)}>
+                    <ArrowLeftIcon /> Mover para trás
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={i === images.length - 1}
+                    onClick={() => reorder(i, i + 1)}
+                  >
+                    <ArrowRightIcon /> Mover para a frente
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem variant="destructive" onClick={() => take(i)}>
+                    <Trash2Icon /> Retirar
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </li>
+          ))}
+          {uploads
+            .filter((upload) => !upload.slot)
+            .map((upload) => (
+              <li key={upload.id}>{tile(upload, "carousel")}</li>
+            ))}
+          <li data-photo="images">
+            <Dropzone
+              slot="carousel"
+              label="Adicionar fotografias"
+              multiple
+              disabled={disabled}
+              invalid={!images.length && !!problems.images}
+              onFiles={(files) => add(files)}
             />
-          )}
-        </div>
-      )}
-      {last && (
-        <div className="undo" role="status">
-          <span>{last.kind === "slide" ? "Fotografia retirada" : "Fotografia trocada"}</span>
-          <button type="button" ref={undoButton} onClick={() => restore(last)}>
-            Anular
-          </button>
-        </div>
-      )}
-      {choosing && (
-        <Chooser
-          slot={choosing}
-          images={images}
-          current={data[choosing]}
-          choose={(photo) => choose(choosing, photo)}
-          onFiles={add}
-          close={() => setChoosing(null)}
+          </li>
+        </ul>
+        {!images.length && <FieldError className="mt-3">{problems.images}</FieldError>}
+        {uploads.filter((upload) => upload.error && !upload.refused).length > 1 && (
+          <Button variant="outline" className="mt-4" onClick={() => retry()}>
+            <RefreshCwIcon /> Tentar enviar todas novamente
+          </Button>
+        )}
+      </Section>
+      {framing !== null && target && (
+        <FramingDialog
+          key={framing + target.src}
+          photo={target}
+          slot={main ?? "carousel"}
+          title={main ? MAIN[main].title : "Fotografia " + (framed + 1)}
+          close={() => setFraming(null)}
+          apply={(focus) =>
+            change((latest) => {
+              if (main) {
+                const photo = latest[main];
+                return photo ? { [main]: withFocus(photo, focus) } : {};
+              }
+              const index = photoKeys(latest.images).indexOf(framing);
+              const slide = latest.images[index];
+              return slide
+                ? {
+                    images: latest.images.with(index, {
+                      ...slide,
+                      image: withFocus(slide.image, focus),
+                    }),
+                  }
+                : {};
+            })
+          }
         />
       )}
-    </section>
+    </>
   );
 }
