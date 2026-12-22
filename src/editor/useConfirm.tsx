@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import {
   AlertDialog,
@@ -20,18 +20,21 @@ interface Question {
 
 /** Ask before losing or publishing work. Resolves to false when dismissed. */
 export function useConfirm() {
-  const [asked, setAsked] = useState<(Question & { answer: (yes: boolean) => void }) | null>(null);
+  const [asked, setAsked] = useState<Question | null>(null);
+  const answer = useRef<((yes: boolean) => void) | null>(null);
   const [open, setOpen] = useState(false);
   function confirm(question: Question) {
     // A new question replaces an open one, which then counts as dismissed.
-    asked?.answer(false);
+    answer.current?.(false);
     return new Promise<boolean>((resolve) => {
-      setAsked({ ...question, answer: resolve });
+      answer.current = resolve;
+      setAsked(question);
       setOpen(true);
     });
   }
   function reply(yes: boolean) {
-    asked?.answer(yes);
+    answer.current?.(yes);
+    answer.current = null;
     setOpen(false);
   }
   const dialog = (
@@ -60,5 +63,7 @@ export function useConfirm() {
       </AlertDialogContent>
     </AlertDialog>
   );
-  return { confirm, dialog };
+  /** Withdraw a question about something that is no longer on screen. */
+  const dismiss = () => reply(false);
+  return { confirm, dismiss, dialog };
 }

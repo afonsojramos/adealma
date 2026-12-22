@@ -76,6 +76,7 @@ export function useHistory({
     go(place: Place) {
       const returns = isList(placeAt(window.location.search)) !== isList(place) || !!place.preview;
       at.current += 1;
+      allowed.current = false;
       window.history.pushState({ at: at.current, returns }, "", addressOf(place));
       arrive(place);
     },
