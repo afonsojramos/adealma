@@ -1,5 +1,7 @@
 import { expect, it } from "vite-plus/test";
 
+import { hasPlaceholder } from "./descriptions";
+import { move, withFocus } from "./gallery";
 import { pageFields, siteFields } from "./model";
 import {
   isChanged,
@@ -71,14 +73,68 @@ it("loses nothing when the languages have different lengths or photos", () => {
   expect(Object.keys(pageProblems(both))).toEqual(["paragraph-2-pt"]);
 });
 
-it("uses each language's own title while a description is missing, then asks again", () => {
+it("asks again for only the language that lacks a description", () => {
   const both = joinPage({ pt, en });
-  const image = { src: file("d"), alt: "sobre", meta: { altFallback: true } };
-  const saved = { ...both, images: [{ image, alt: "sobre" }] };
+  const [first] = both.images;
+  const image = { ...first.image, meta: { ...first.image.meta, altEn: "" } };
+  const saved = { ...both, images: [{ ...first, image }, both.images[1]] };
   const stored = { pt: splitPage(saved, pt, "pt"), en: splitPage(saved, en, "en") };
-  expect([stored.pt.images[0].alt, stored.en.images[0].alt]).toEqual(["sobre", "about"]);
-  const [again] = joinPage(stored).images;
-  expect(again.image.meta).toMatchObject({ altFallback: true, altEn: "" });
+  expect(stored.pt.images[0]).toMatchObject({ alt: "barco" });
+  expect(stored.pt.images[0].image.meta?.altFallback).toBeUndefined();
+  expect(stored.en.images[0]).toMatchObject({
+    alt: "about",
+    image: { meta: { altFallback: true } },
+  });
+  expect(hasPlaceholder(joinPage(stored))).toBe(true);
+  expect(hasPlaceholder(both)).toBe(false);
+});
+
+it("pairs every use of a repeated file with its own translation", () => {
+  const twice = {
+    pt: pageFields.parse({ ...pt, images: [slide("a", "um"), slide("a", "dois")] }),
+    en: pageFields.parse({
+      ...en,
+      images: [slide("a", "one"), slide("a", "two"), slide("a", "three")],
+    }),
+  };
+  const both = joinPage(twice);
+  expect(both.images.map(({ image }) => image.meta?.altEn)).toEqual(["one", "two", "three"]);
+  expect(isChanged("pages", splitPage(both, twice.en, "en"), twice.en)).toBe(false);
+});
+
+it("leaves each language's own gallery alone until the gallery is edited", () => {
+  const focus = { x: 0.5, y: 0.1 };
+  const mine = pageFields.parse({
+    ...en,
+    images: [
+      { ...slide("b", "stones"), note: "kept" },
+      slide("a", "boat", { focus, credit: "someone" }),
+      slide("c", "street"),
+    ],
+  });
+  const both = joinPage({ pt, en: mine });
+  const typed = { ...both, title: { ...both.title, pt: "novo" } };
+  expect(isChanged("pages", splitPage(typed, mine, "en"), mine)).toBe(false);
+  expect(splitPage(typed, pt, "pt").images).toHaveLength(2);
+
+  const moved = { ...typed, images: move(typed.images, 0, 1) };
+  const [stones, boat, street] = splitPage(moved, mine, "en").images;
+  expect([stones, boat, street].map(({ alt }) => alt)).toEqual(["stones", "boat", "street"]);
+  expect(stones).toHaveProperty("note", "kept");
+  expect(boat.image.meta).toMatchObject({ focus, credit: "someone" });
+  expect(boat).not.toHaveProperty("origin");
+});
+
+it("applies a new framing to both languages", () => {
+  const both = joinPage({ pt, en });
+  const focus = { x: 0.5, y: 0.9 };
+  const images = both.images.with(0, {
+    ...both.images[0],
+    image: withFocus(both.images[0].image, focus),
+  });
+  const framed = { ...both, images };
+  expect(splitPage(framed, pt, "pt").images[0].image.meta?.focus).toEqual(focus);
+  expect(splitPage(framed, en, "en").images[0].image.meta?.focus).toEqual(focus);
 });
 
 it("keeps both languages of the site's own texts", () => {

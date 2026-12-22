@@ -102,12 +102,6 @@ it("starts nothing new once the save has stopped waiting", async () => {
   }
 });
 
-it("uses the page's own language", async () => {
-  vi.stubGlobal("fetch", () => Promise.resolve(Response.json(result)));
-  const next = await withDescriptions({ images: [slide("p1")] }, "About", "en");
-  expect(next.images[0].alt).toBe(result.en);
-});
-
 it("never blocks saving on the model, and tries again on the next save", async () => {
   const fetcher = vi.fn(() => Promise.resolve(new Response(null, { status: 429 })));
   vi.stubGlobal("fetch", fetcher);

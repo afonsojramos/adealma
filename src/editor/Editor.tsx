@@ -505,9 +505,17 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
       const { item } = saved[locale];
       if (waits(item)) {
         await publish(current.kind, saved[locale]);
-        // The published entry has a new revision, which a retry would need.
-        saved[locale] = await load(current.kind, item);
+        // It is public now, whatever happens next, so a retry must skip it.
+        const done = { ...item, status: "published", draftRevisionId: null };
+        saved[locale] = { ...saved[locale], item: done };
         setForm({ ...current, saved: { ...saved } });
+        // Take the new revision only while it holds what was just published. Any
+        // other answer keeps the old one, which EmDash refuses to overwrite.
+        const fresh = await load(current.kind, item).catch(() => null);
+        if (fresh && !waits(fresh.item) && !isChanged(current.kind, fresh.item.data, item.data)) {
+          saved[locale] = fresh;
+          setForm({ ...current, saved: { ...saved } });
+        }
       }
     }
   }

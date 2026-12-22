@@ -1,58 +1,92 @@
 import type { Locale } from "../i18n/ui";
-import type { PageFields, Photo, Problems, SiteFields, Slide } from "./model";
+import type { PageFields, Problems, SiteFields, Slide } from "./model";
 import { cover, editableValues } from "./model";
 
 /** EmDash keeps one entry per language. The editor shows both as one form. */
 export type Both<T> = Record<Locale, T>;
 export const LOCALES = ["pt", "en"] as const;
 
+/** A photo in the shared gallery, and what each language stored for it. */
+export type SharedSlide = Slide & {
+  origin?: Partial<Both<{ slide: Slide; index: number }>>;
+};
 export interface PageTexts {
   title: Both<string>;
   paragraphs: Array<Both<string>>;
-  /** Shared, with the English description in `meta.altEn` as on projects. */
-  images: Array<Slide>;
+  /** The English description is in `meta.altEn`, as on projects. */
+  images: Array<SharedSlide>;
+  /** The gallery as it was opened. Until it is edited, each language keeps its own. */
+  opened: string;
 }
 export const SITE_TEXTS = ["site_name", "site_slogan", "description"] as const;
 export type SiteTexts = Record<(typeof SITE_TEXTS)[number], Both<string>>;
 
-function withAlt(photo: Photo, alt: string, altEn: string | undefined): Slide {
-  return { image: { ...photo, alt, meta: { ...photo.meta, altEn } }, alt };
-}
+const arrangement = (images: Array<Slide>) =>
+  JSON.stringify(images.map(({ image }) => [image.src, image.meta?.focus]));
 /** A title that only stands in for a description must be asked for again. */
-const describedAs = (photo: Photo | undefined) =>
-  photo && !photo.meta?.altFallback ? photo.alt : "";
+const describedAs = (slide: Slide) => (slide.image.meta?.altFallback ? "" : cover(slide).alt);
 
 export function joinPage({ pt, en }: Both<PageFields>): PageTexts {
-  const english = en.images.map(cover);
-  const portuguese = pt.images.map(cover);
-  const only = english.filter(({ src }) => !portuguese.some((photo) => photo.src === src));
+  // The same file can appear twice, so pair each use of it only once.
+  const unpaired = en.images.map((slide, index) => ({ slide, index }));
+  const images = pt.images.map((slide, index): SharedSlide => {
+    const match = unpaired.findIndex((other) => other.slide.image.src === slide.image.src);
+    const english = match === -1 ? undefined : unpaired.splice(match, 1)[0];
+    const meta = { ...slide.image.meta, altEn: english && describedAs(english.slide) };
+    return {
+      ...slide,
+      image: { ...slide.image, meta },
+      origin: { pt: { slide, index }, en: english },
+    };
+  });
+  // Show a photo that only English has, rather than dropping it unseen.
+  for (const english of unpaired) {
+    const { image } = english.slide;
+    const meta = { ...image.meta, altEn: describedAs(english.slide), altFallback: undefined };
+    images.push({ image: { ...image, alt: "", meta }, alt: "", origin: { en: english } });
+  }
   return {
     title: { pt: pt.title, en: en.title },
     paragraphs: Array.from(
       { length: Math.max(pt.paragraphs.length, en.paragraphs.length) },
       (_, i) => ({ pt: pt.paragraphs.at(i)?.text ?? "", en: en.paragraphs.at(i)?.text ?? "" }),
     ),
-    images: [
-      ...portuguese.map((photo) =>
-        withAlt(photo, photo.alt, describedAs(english.find(({ src }) => src === photo.src))),
-      ),
-      // Keep a photo that only one language has, rather than dropping it unseen.
-      ...only.map((photo) => withAlt(photo, "", describedAs(photo))),
-    ],
+    images,
+    opened: arrangement(images),
   };
 }
 
+/** One shared photo as a single language stores it, with that language's other fields. */
+function slideIn(shared: SharedSlide, title: Both<string>, locale: Locale): Slide {
+  const { origin, ...slide } = shared;
+  const photo = cover(slide);
+  const own = origin?.[locale]?.slide;
+  const first = (origin?.pt ?? origin?.en)?.slide.image.meta?.focus;
+  const reframed = JSON.stringify(first) !== JSON.stringify(photo.meta?.focus);
+  const english = photo.meta?.altEn?.trim();
+  const alt = locale === "pt" ? photo.alt : english || title.en;
+  const base = own ?? slide;
+  const meta = {
+    ...base.image.meta,
+    altEn: undefined,
+    altFallback: (locale === "pt" ? photo.meta?.altFallback : !english) || undefined,
+    focus: own && !reframed ? own.image.meta?.focus : photo.meta?.focus,
+  };
+  return { ...base, image: { ...base.image, alt, meta }, alt };
+}
+
 export function splitPage(data: PageTexts, original: PageFields, locale: Locale): PageFields {
+  const edited = arrangement(data.images) !== data.opened;
+  const images = edited
+    ? data.images
+    : data.images
+        .filter(({ origin }) => origin?.[locale])
+        .toSorted((a, b) => (a.origin?.[locale]?.index ?? 0) - (b.origin?.[locale]?.index ?? 0));
   return {
     ...original,
     title: data.title[locale],
     paragraphs: data.paragraphs.map((row) => ({ text: row[locale] })),
-    images: data.images.map((slide) => {
-      const photo = cover(slide);
-      const english = photo.meta?.altEn?.trim();
-      const standIn = photo.meta?.altFallback ? data.title.en : photo.alt;
-      return withAlt(photo, locale === "pt" ? photo.alt : english || standIn, undefined);
-    }),
+    images: Array.from(images, (slide) => slideIn(slide, data.title, locale)),
   };
 }
 
