@@ -5,7 +5,7 @@ import { getCopy, getProjects } from "../../content";
 import { localePath } from "../../i18n/routes";
 import { t } from "../../i18n/ui";
 import type { Locale } from "../../i18n/ui";
-import { SLOTS, slotImage } from "../../image";
+import { SLOTS, objectPosition, slotImage } from "../../image";
 import MainLayout from "../../layouts/MainLayout.astro";
 import Footer from "../Footer.astro";
 import Navbar from "../Navbar.astro";
@@ -88,7 +88,13 @@ const years = [...byYear.keys()].toSorted((a, b) => b - a);
             class="group hidden cursor-pointer border-b-[1px] border-primary-900 text-2xl tracking-widest hover:bg-primary-300 hover:text-primary-100 child:hidden child:py-2 md:table-row child:md:table-cell"
             data-href={localePath(locale, `/projects/${project.slug}`)}
             data-slug={project.slug}
-            data-preview-src={slotImage(project.preview.src, "preview", Astro.url)}
+            data-preview-src={slotImage(
+              project.preview.src,
+              "preview",
+              Astro.url,
+              project.preview.meta?.focus,
+            )}
+            data-preview-position={objectPosition(project.preview.meta?.focus)}
             data-preview-alt={project.preview.alt ?? project.title}
             data-location={project.location}
             data-status={project.status}
@@ -172,6 +178,7 @@ const years = [...byYear.keys()].toSorted((a, b) => b - a);
       }
       previewImage.src = row.dataset.previewSrc;
       previewImage.alt = row.dataset.previewAlt ?? "";
+      previewImage.style.objectPosition = row.dataset.previewPosition ?? "";
       preview.style.visibility = "visible";
     });
     row.addEventListener("mouseleave", () => {

@@ -5,6 +5,7 @@ export type Collection = (typeof collections)[number];
 export const states = { ongoing: "Em curso", on_sale: "Para venda", sold: "Vendido" };
 
 export const mediaPath = z.string().regex(/^\/_emdash\/api\/media\/file\/[\w-]+(?:\.[\w-]+)*$/);
+const axis = z.number().min(0).max(1);
 // EmDash 1.8 strips local src on save. Older seeded files use id.extension
 // without a media row. New uploads retain their exact key under meta.
 export const media = z
@@ -17,7 +18,12 @@ export const media = z
     filename: z.string().optional(),
     // Project galleries and both crops share one entry across locales.
     meta: z
-      .looseObject({ storageKey: z.string().optional(), altEn: z.string().optional() })
+      .looseObject({
+        storageKey: z.string().optional(),
+        altEn: z.string().optional(),
+        // This reaches an image URL. Unreadable framing falls back to automatic.
+        focus: z.object({ x: axis, y: axis }).optional().catch(undefined),
+      })
       .nullish(),
     alt: z
       .string()
@@ -120,10 +126,7 @@ export function cover(slide: Slide) {
 // A different image in an existing slot is an intentional override.
 export function editProject(data: ProjectFields): ProjectFields {
   const first = data.images[0];
-  const automatic = (image: Photo | null | undefined) =>
-    image?.src === first?.image.src &&
-    image?.alt === first?.alt &&
-    image?.meta?.altEn === first?.image.meta?.altEn;
+  const automatic = (image: Photo | null | undefined) => !!first && sameImage(image, cover(first));
   return {
     ...data,
     banner: automatic(data.banner) ? undefined : data.banner,
@@ -197,10 +200,14 @@ export function saveLocalDraft(
 }
 
 function image(value: Photo | null | undefined) {
-  return value ? [value.src, value.alt, value.meta?.altEn] : null;
+  const focus = value?.meta?.focus;
+  return value ? [value.src, value.alt, value.meta?.altEn, focus?.x, focus?.y] : null;
+}
+export function sameImage(a: Photo | null | undefined, b: Photo | null | undefined) {
+  return JSON.stringify(image(a)) === JSON.stringify(image(b));
 }
 function slides(rows: Array<Slide>) {
-  return rows.map((row) => [row.image.src, row.alt, row.image.meta?.altEn]);
+  return rows.map((row) => image(cover(row)));
 }
 // A PUT can return a concurrent writer's revision after rereading the row.
 // Compare the editable fields, ignoring provider-generated image metadata.

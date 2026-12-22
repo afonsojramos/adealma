@@ -1,6 +1,6 @@
 ---
 import type { ProjectImage } from "../content";
-import { SLOTS, slotImage } from "../image";
+import { SLOTS, objectPosition, slotImage } from "../image";
 
 interface Props {
   images: Array<ProjectImage>;
@@ -14,11 +14,14 @@ const { images } = Astro.props;
     {images.map(({ image, alt }) => (
       <swiper-slide>
         <img
-          src={slotImage(image.src, "carousel", Astro.url)}
+          src={slotImage(image.src, "carousel", Astro.url, image.meta?.focus)}
           alt={alt}
           width={SLOTS.carousel.width}
           height={SLOTS.carousel.height}
-          style={{ aspectRatio: `${SLOTS.carousel.width} / ${SLOTS.carousel.height}` }}
+          style={{
+            aspectRatio: `${SLOTS.carousel.width} / ${SLOTS.carousel.height}`,
+            objectPosition: objectPosition(image.meta?.focus),
+          }}
           class="w-full object-cover"
         />
       </swiper-slide>
