@@ -1,24 +1,48 @@
+import { ArrowLeftIcon, ChevronRightIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+
+import { Badge } from "@/editor/ui/badge";
+import { Button } from "@/editor/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "@/editor/ui/dialog";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/editor/ui/empty";
+import { Toaster } from "@/editor/ui/sonner";
+import { Spinner } from "@/editor/ui/spinner";
+import { ToggleGroup, ToggleGroupItem } from "@/editor/ui/toggle-group";
 
 import type { Locale } from "../i18n/ui";
 import { entries, failure, logout, previewUrl, publish, read, save } from "./api";
+import { Crop } from "./Crop";
+import { withDescriptions } from "./descriptions";
 import { PageForm, ProjectForm, SiteForm } from "./Fields";
 import { patched } from "./gallery";
 import {
-  editProject,
-  saveLocalDraft,
-  pageFields,
+  cover,
   groupPages,
-  projectData,
+  pageFields,
+  pageProblems,
   projectFields,
-  projectProblem,
+  projectProblems,
   projectSlug,
+  saveLocalDraft,
   siteFields,
+  siteProblems,
   states,
 } from "./model";
-import type { Collection, Item, PageFields, ProjectFields, Saved, SiteFields } from "./model";
-import { Crop } from "./PhotoPanel";
+import type {
+  Collection,
+  Item,
+  PageFields,
+  Problems,
+  ProjectFields,
+  Saved,
+  SiteFields,
+} from "./model";
 import { IDLE } from "./Photos";
+import { useConfirm } from "./useConfirm";
+
+const ROW =
+  "flex w-full items-center gap-5 rounded-md py-4 text-left outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50";
 
 type Form =
   | { kind: "projects"; data: ProjectFields }
@@ -46,33 +70,31 @@ function localDrafts(prefix: string) {
   }
   return drafts;
 }
-function validate(form: Form) {
-  const { kind, data } = form;
+function problemsOf({ kind, data }: Form): Problems {
   if (kind === "projects") {
-    return projectProblem(data);
+    return projectProblems(data);
   }
-  if (kind === "site_copy") {
-    return data.site_name.trim() && data.site_slogan.trim() && data.description.trim()
-      ? ""
-      : "Preencha o nome, o slogan e o texto da página inicial.";
+  return kind === "pages" ? pageProblems(data) : siteProblems(data);
+}
+/** Descriptions are written for screen readers and search, never shown here. */
+async function described(form: Editing): Promise<Editing> {
+  if (form.kind === "projects") {
+    return { ...form, data: await withDescriptions(form.data, form.data.title) };
   }
-  if (
-    !data.title.trim() ||
-    !data.paragraphs.length ||
-    data.paragraphs.some((p) => !p.text.trim())
-  ) {
-    return "Preencha o título e todos os parágrafos.";
+  if (form.kind === "pages") {
+    const locale = form.saved?.item.locale ?? "pt";
+    return { ...form, data: await withDescriptions(form.data, form.data.title, locale) };
   }
-  return data.images.some((s) => !s.alt.trim()) ? "Descreva cada fotografia." : "";
+  return form;
 }
 function language(locale: Locale) {
   return locale === "pt" ? "Português" : "Inglês";
 }
-function badge(item: Item) {
+function Status({ item }: { item: Item }) {
   if (item.status !== "published") {
-    return <small>Rascunho</small>;
+    return <Badge variant="outline">Rascunho</Badge>;
   }
-  return item.draftRevisionId ? <small>Alterações por publicar</small> : null;
+  return item.draftRevisionId ? <Badge variant="outline">Por publicar</Badge> : null;
 }
 function LanguageToggle({
   locale,
@@ -86,47 +108,71 @@ function LanguageToggle({
   missing?: Locale;
 }) {
   return (
-    <div className="languages" role="group" aria-label="Idioma">
+    <ToggleGroup
+      aria-label="Idioma"
+      variant="outline"
+      spacing={0}
+      value={[locale]}
+      onValueChange={(value) => {
+        const next = (["pt", "en"] as const).find((option) => option === value[0]);
+        if (next) {
+          select(next);
+        }
+      }}
+    >
       {(["pt", "en"] as const).map((option) => (
-        <button
-          type="button"
+        <ToggleGroupItem
           key={option}
+          value={option}
+          className="!px-4"
           disabled={disabled || missing === option}
-          aria-pressed={option === locale}
-          onClick={() => select(option)}
         >
           {language(option)}
-        </button>
+        </ToggleGroupItem>
       ))}
-    </div>
+    </ToggleGroup>
   );
 }
 function Preview({ saved, kind, close }: { saved: Saved; kind: Collection; close: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
   const [locale, setLocale] = useState<Locale>(kind === "projects" ? "pt" : saved.item.locale);
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
   return (
-    <dialog ref={ref} aria-label="Pré-visualização" onClose={close}>
-      <div className="bar">
-        {kind === "projects" ? (
-          <LanguageToggle locale={locale} select={setLocale} />
-        ) : (
-          <span>{language(locale)}</span>
-        )}
-        <button type="button" onClick={close}>
-          Voltar à edição
-        </button>
-      </div>
-      <iframe title="Pré-visualização do rascunho" src={previewUrl(kind, saved, locale)} />
-    </dialog>
+    <Dialog open onOpenChange={(open) => !open && close()}>
+      <DialogContent
+        showCloseButton={false}
+        className="flex h-[96dvh] max-w-[96vw] flex-col gap-0 overflow-hidden p-0 sm:max-w-[96vw]"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b p-3">
+          <DialogTitle className="sr-only">Pré-visualização</DialogTitle>
+          {kind === "projects" ? (
+            <LanguageToggle locale={locale} select={setLocale} />
+          ) : (
+            <span className="px-2">{language(locale)}</span>
+          )}
+          <Button variant="outline" onClick={close}>
+            Voltar à edição
+          </Button>
+        </div>
+        <iframe
+          title="Pré-visualização do rascunho"
+          className="w-full flex-1"
+          src={previewUrl(kind, saved, locale)}
+        />
+      </DialogContent>
+    </Dialog>
   );
+}
+/** Bring the first field that needs attention into view, whichever kind it is. */
+function showProblem() {
+  requestAnimationFrame(() => {
+    const field = document.querySelector<HTMLElement>("main [aria-invalid=true]");
+    field?.focus({ preventScroll: true });
+    field?.scrollIntoView({ block: "center", behavior: "smooth" });
+  });
 }
 
 export default function Editor({ admin, userId }: { admin: boolean; userId: string }) {
   const prefix = "adealma:projeto:" + userId + ":";
-  const [tab, setTab] = useState<"Projetos" | "Páginas">("Projetos");
+  const [tab, setTab] = useState<"projects" | "pages">("projects");
   const [projects, setProjects] = useState<Array<Item>>([]);
   const [pages, setPages] = useState<ReturnType<typeof groupPages>>([]);
   const [pageLocale, setPageLocale] = useState<Locale>("pt");
@@ -136,15 +182,15 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
   const [activity, setActivity] = useState(IDLE);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [attempted, setAttempted] = useState(false);
   const [preview, setPreview] = useState(false);
+  const { confirm, dialog } = useConfirm();
   const heading = useRef<HTMLHeadingElement>(null);
   const signedOut = useRef(false);
 
   async function run(task: () => Promise<void>) {
     setBusy(true);
     setError("");
-    setNotice("");
     try {
       await task();
     } catch (error_) {
@@ -171,7 +217,6 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
   }, [refresh]);
   // Failed uploads exist only in this form until they are sent again.
   const unsent = activity.uploading || activity.failed;
-  const working = activity.uploading || activity.generating;
   useEffect(() => {
     if (!dirty && !busy && !unsent) {
       return;
@@ -190,8 +235,8 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
       setPageLocale(next.saved.item.locale);
     }
     setDirty(false);
+    setAttempted(false);
     setError("");
-    setNotice("");
     window.scrollTo(0, 0);
     requestAnimationFrame(() => heading.current?.focus({ preventScroll: true }));
   }
@@ -199,7 +244,6 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
   function change(update: (current: Editing) => Editing) {
     setForm((current) => current && update(current));
     setDirty(true);
-    setNotice("");
     setError("");
   }
   function open(kind: Collection, item: Item) {
@@ -214,7 +258,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
       }
       const fields = saved.item.data;
       if (kind === "projects") {
-        show({ kind, saved, data: editProject(projectFields.parse(fields)) });
+        show({ kind, saved, data: projectFields.parse(fields) });
       } else if (kind === "pages") {
         show({ kind, saved, data: pageFields.parse(fields) });
       } else {
@@ -222,18 +266,29 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
       }
     });
   }
-  function canLeave() {
-    return (!dirty && !unsent) || window.confirm("Sair sem guardar as alterações?");
-  }
-  function back() {
-    if (!canLeave()) {
-      return;
+  async function canLeave(title: string, action: string) {
+    if (!dirty && !unsent) {
+      return true;
     }
-    show(null);
-    void run(refresh);
+    const description = activity.uploading
+      ? "Há fotografias a ser enviadas e alterações por guardar."
+      : "As alterações por guardar vão perder-se.";
+    return confirm({ title, description, action, destructive: true });
   }
-  function discard(key: string) {
-    if (!window.confirm("Apagar este rascunho do dispositivo?")) {
+  async function back() {
+    if (await canLeave("Sair sem guardar?", "Sair sem guardar")) {
+      show(null);
+      void run(refresh);
+    }
+  }
+  async function discard(key: string) {
+    const yes = await confirm({
+      title: "Apagar este rascunho?",
+      description: "Só existe neste dispositivo e não pode ser recuperado.",
+      action: "Apagar",
+      destructive: true,
+    });
+    if (!yes) {
       return;
     }
     try {
@@ -243,47 +298,62 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
       setError("Não foi possível apagar o rascunho deste dispositivo.");
     }
   }
-  function submit(current: Editing, action: "save" | "preview" | "publish") {
-    const problem = validate(current);
-    if (problem) {
+  async function leave() {
+    if (await canLeave("Terminar a sessão sem guardar?", "Terminar sessão")) {
+      void run(async () => {
+        await logout();
+        // The user already confirmed leaving before signing out.
+        signedOut.current = true;
+        window.location.replace("/pt");
+      });
+    }
+  }
+  function saveOnDevice(data: ProjectFields, previous?: string) {
+    try {
+      const localKey = saveLocalDraft(localStorage, prefix, data, previous);
+      setForm((latest) => latest && { ...latest, localKey });
+      setDirty(false);
+      toast.success("Rascunho guardado neste dispositivo", {
+        description: "Fica guardado no site quando todos os campos estiverem preenchidos.",
+      });
+    } catch {
+      setAttempted(true);
+      setError("Não foi possível guardar neste dispositivo. Preencha os campos em falta.");
+      showProblem();
+    }
+  }
+  async function submit(current: Editing, action: "save" | "preview" | "publish") {
+    if (Object.keys(problemsOf(current)).length) {
       if (action === "save" && !current.saved && current.kind === "projects") {
-        try {
-          const localKey = saveLocalDraft(localStorage, prefix, current.data, current.localKey);
-          setForm({ ...current, localKey });
-          setDirty(false);
-          setError("");
-          setNotice(
-            "Rascunho guardado apenas neste dispositivo. Complete os campos para o guardar no site.",
-          );
-        } catch {
-          setError(
-            "Não foi possível guardar neste dispositivo. Complete os campos para guardar no site.",
-          );
-        }
-      } else {
-        setError(problem);
-        setNotice("");
+        saveOnDevice(current.data, current.localKey);
+        return;
       }
+      setAttempted(true);
+      setError("Falta preencher alguns campos.");
+      showProblem();
       return;
     }
-    if (
-      action === "publish" &&
-      !window.confirm(
-        (activity.failed ? "Há fotografias que não foram enviadas. " : "") +
-          (current.kind === "projects"
-            ? "Publicar este projeto em português e inglês?"
-            : "Publicar as alterações em " + language(pageLocale).toLowerCase() + "?"),
-      )
-    ) {
-      return;
+    if (action === "publish") {
+      const what =
+        current.kind === "projects"
+          ? "O projeto fica visível em português e inglês."
+          : "A página em " + language(pageLocale).toLowerCase() + " é atualizada.";
+      const yes = await confirm({
+        title: "Publicar no site?",
+        description: (activity.failed ? "Há fotografias que não foram enviadas. " : "") + what,
+        action: "Publicar",
+      });
+      if (!yes) {
+        return;
+      }
     }
     void run(async () => {
       let { saved } = current;
       if (!saved || dirty) {
-        const data = current.kind === "projects" ? projectData(current.data) : current.data;
-        const slug = current.kind === "projects" ? projectSlug(current.data.title, projects) : "";
-        saved = await save(current.kind, saved, data, slug);
-        setForm({ ...current, saved, localKey: undefined });
+        const next = await described(current);
+        const slug = next.kind === "projects" ? projectSlug(next.data.title, projects) : "";
+        saved = await save(next.kind, saved, next.data, slug);
+        setForm({ ...next, saved, localKey: undefined });
         setDirty(false);
         if (current.localKey) {
           try {
@@ -296,109 +366,147 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
       if (action === "publish") {
         await publish(current.kind, saved);
         show(null);
-        setNotice("Publicado com sucesso.");
+        toast.success("Publicado");
         await refresh();
+      } else if (action === "preview") {
+        setPreview(true);
       } else {
-        setNotice(
-          saved.item.status === "published" && !saved.item.draftRevisionId
-            ? "Versão publicada."
-            : "Rascunho guardado no site.",
-        );
-        setPreview(action === "preview");
+        toast.success("Rascunho guardado");
       }
     });
   }
-  const message = (
-    <div className="message" aria-live="polite">
-      {error ? (
-        <span role="alert">{error}</span>
-      ) : activity.uploading ? (
-        "A enviar fotografias…"
-      ) : activity.generating ? (
-        "A gerar descrições…"
-      ) : busy ? (
-        "A aguardar…"
-      ) : (
-        notice || (dirty ? "Alterações por guardar" : "")
-      )}
-    </div>
-  );
   const page =
     form && form.kind !== "projects"
       ? pages.find((p) => p.slug === form.saved?.item.slug)
       : undefined;
   const title = form?.kind === "projects" ? form.data.title || "Novo projeto" : page?.title;
-  function switchPage(locale: Locale) {
+  async function switchPage(locale: Locale) {
     const item = page?.[locale];
     if (!page || !item || locale === pageLocale) {
       return;
     }
-    if (
-      (dirty || unsent) &&
-      !window.confirm("Mudar de idioma e perder as alterações por guardar?")
-    ) {
-      return;
+    if (await canLeave("Mudar de idioma sem guardar?", "Mudar de idioma")) {
+      open(page.kind, item);
     }
-    open(page.kind, item);
   }
   const pending =
     dirty ||
     !form?.saved ||
     form.saved.item.status !== "published" ||
     !!form.saved.item.draftRevisionId;
+  const problems = form && attempted ? problemsOf(form) : {};
+  const state = busy
+    ? "A aguardar…"
+    : activity.uploading
+      ? "A enviar fotografias…"
+      : dirty
+        ? "Por guardar"
+        : "";
+  const actions = form && (
+    <>
+      <Button
+        variant="outline"
+        disabled={busy || activity.uploading || (!dirty && !!form.saved)}
+        onClick={() => void submit(form, "save")}
+      >
+        Guardar
+      </Button>
+      <Button
+        variant="outline"
+        disabled={busy || activity.uploading}
+        onClick={() => void submit(form, "preview")}
+      >
+        Pré-visualizar
+      </Button>
+      <Button
+        disabled={busy || activity.uploading || !pending}
+        onClick={() => void submit(form, "publish")}
+      >
+        {busy && <Spinner />} Publicar
+      </Button>
+    </>
+  );
   return (
     <>
-      <header className="bar">
-        <strong>a de alma</strong>
-        <nav>
-          <a href="/pt" target="_blank" rel="noreferrer">
-            Ver site ↗
-          </a>
-          {admin && (
-            <a href="/_emdash/admin" target="_blank" rel="noreferrer">
-              Administração ↗
-            </a>
+      <header className="sticky top-0 z-10 border-b bg-background">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-5">
+          {form ? (
+            <>
+              <Button variant="ghost" className="-ml-4" disabled={busy} onClick={() => void back()}>
+                <ArrowLeftIcon /> {tab === "projects" ? "Projetos" : "Páginas"}
+              </Button>
+              <div className="flex items-center gap-2">
+                <span role="status" className="mr-2 text-sm text-muted-foreground">
+                  {state}
+                </span>
+                <div className="flex gap-2 max-md:hidden">{actions}</div>
+              </div>
+            </>
+          ) : (
+            <>
+              <span className="text-lg tracking-[0.14em]">a de alma</span>
+              <nav className="-mr-3 flex items-center">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  nativeButton={false}
+                  render={<a href="/pt" target="_blank" rel="noreferrer" />}
+                >
+                  Ver site
+                </Button>
+                {admin && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    nativeButton={false}
+                    render={<a href="/_emdash/admin" target="_blank" rel="noreferrer" />}
+                  >
+                    Administração
+                  </Button>
+                )}
+                <Button variant="ghost" size="sm" disabled={busy} onClick={() => void leave()}>
+                  Sair
+                </Button>
+              </nav>
+            </>
           )}
-          <button
-            type="button"
-            className="plain"
-            disabled={busy}
-            onClick={() => {
-              if (canLeave()) {
-                void run(async () => {
-                  await logout();
-                  // The user already confirmed leaving before signing out.
-                  signedOut.current = true;
-                  window.location.replace("/pt");
-                });
-              }
-            }}
-          >
-            Sair
-          </button>
-        </nav>
+        </div>
       </header>
-      <main>
+      <main className={"mx-auto max-w-6xl px-5 pt-10 " + (form ? "pb-32 md:pb-16" : "pb-16")}>
+        {error && (
+          <div
+            role="alert"
+            className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/40 px-4 py-3 text-destructive"
+          >
+            {error}
+            {!form && (
+              <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(refresh)}>
+                Tentar novamente
+              </Button>
+            )}
+          </div>
+        )}
         {!form ? (
           <>
-            <div className="bar tabs">
-              <h1 ref={heading} tabIndex={-1}>
-                {(["Projetos", "Páginas"] as const).map((label) => (
+            <h1 ref={heading} tabIndex={-1} className="sr-only">
+              Editar o site
+            </h1>
+            <div className="flex flex-wrap items-end justify-between gap-4 pb-6">
+              <div className="flex gap-6 text-4xl tracking-tight" role="group" aria-label="Secções">
+                {(["projects", "pages"] as const).map((key) => (
                   <button
                     type="button"
-                    className="plain"
-                    key={label}
-                    aria-pressed={tab === label}
-                    onClick={() => setTab(label)}
+                    key={key}
+                    aria-pressed={tab === key}
+                    className="rounded-sm underline-offset-8 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:underline aria-[pressed=false]:text-muted-foreground"
+                    onClick={() => setTab(key)}
                   >
-                    {label}
+                    {key === "projects" ? "Projetos" : "Páginas"}
                   </button>
                 ))}
-              </h1>
-              {tab === "Projetos" ? (
-                <button
-                  type="button"
-                  className="primary"
+              </div>
+              {tab === "projects" ? (
+                <Button
                   disabled={busy}
                   onClick={() =>
                     show({
@@ -408,130 +516,144 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                     })
                   }
                 >
-                  + Novo projeto
-                </button>
+                  <PlusIcon /> Novo projeto
+                </Button>
               ) : (
                 <LanguageToggle locale={pageLocale} select={setPageLocale} disabled={busy} />
               )}
             </div>
-            {message}
-            {error && (
-              <button type="button" disabled={busy} onClick={() => void run(refresh)}>
-                Tentar novamente
-              </button>
-            )}
-            {tab === "Projetos" ? (
-              <>
+            {tab === "projects" ? (
+              <ul className="border-t">
                 {locals.map(({ key, data }) => (
-                  <div key={key} className="bar local">
+                  <li key={key} className="flex items-center gap-2 border-b">
                     <button
                       type="button"
-                      className="plain"
+                      className={ROW}
                       disabled={busy}
                       onClick={() => show({ kind: "projects", saved: null, localKey: key, data })}
                     >
-                      {data.title || "Sem nome"} <small>Guardado neste dispositivo</small>
+                      <span className="flex h-16 w-22 shrink-0 items-center justify-center rounded-md bg-muted">
+                        <PencilIcon className="size-4" aria-hidden="true" />
+                      </span>
+                      <span className="min-w-0 flex-1 text-lg">{data.title || "Sem nome"}</span>
+                      <Badge variant="outline">Só neste dispositivo</Badge>
                     </button>
-                    <button
-                      type="button"
-                      className="remove"
+                    <Button
+                      size="icon"
+                      variant="ghost"
                       disabled={busy}
-                      onClick={() => discard(key)}
+                      aria-label={"Apagar o rascunho " + (data.title || "sem nome")}
+                      onClick={() => void discard(key)}
                     >
-                      Apagar
-                    </button>
-                  </div>
+                      <Trash2Icon />
+                    </Button>
+                  </li>
                 ))}
-                <div className="row labels">
-                  <span>Nome</span>
-                  <span>Localização</span>
-                  <span>Ano</span>
-                  <span>Estado</span>
-                </div>
                 {projects.map((item) => {
                   const data = projectFields.safeParse(item.data).data;
-                  const image = data?.preview ?? data?.images[0]?.image;
+                  const image = data?.images[0];
                   return (
-                    <button
-                      type="button"
-                      key={item.id}
-                      className="row"
-                      disabled={busy}
-                      onClick={() => open("projects", item)}
-                    >
-                      <span className="name">
-                        {image && <Crop photo={image} slot="carousel" />}
-                        <span>
-                          {data?.title || item.slug}
-                          {badge(item)}
+                    <li key={item.id} className="border-b">
+                      <button
+                        type="button"
+                        className={ROW}
+                        disabled={busy}
+                        onClick={() => open("projects", item)}
+                      >
+                        <span className="w-22 shrink-0">
+                          {image && <Crop photo={cover(image)} slot="carousel" />}
                         </span>
-                      </span>
-                      <span>{data?.location}</span>
-                      <span>{data?.date}</span>
-                      <span>{data && states[data.sale_status]}</span>
-                      <span aria-hidden="true">→</span>
-                    </button>
+                        <span className="grid min-w-0 flex-1 gap-x-6 md:grid-cols-[1.4fr_1fr_1fr] md:items-center">
+                          <span className="truncate text-lg">{data?.title || item.slug}</span>
+                          <span className="truncate text-muted-foreground">{data?.location}</span>
+                          <span className="text-muted-foreground">
+                            {data?.date} · {data && states[data.sale_status]}
+                          </span>
+                        </span>
+                        <span className="flex justify-end md:w-24">
+                          <Status item={item} />
+                        </span>
+                        <ChevronRightIcon className="size-5 shrink-0" aria-hidden="true" />
+                      </button>
+                    </li>
                   );
                 })}
-                {!projects.length && !busy && !error && (
-                  <p>Crie o primeiro projeto para começar.</p>
+                {!projects.length && !locals.length && !error && (
+                  <li>
+                    <Empty>
+                      {busy ? (
+                        <Spinner className="size-6" />
+                      ) : (
+                        <EmptyHeader>
+                          <EmptyTitle>Ainda não há projetos</EmptyTitle>
+                          <EmptyDescription>Crie o primeiro em Novo projeto.</EmptyDescription>
+                        </EmptyHeader>
+                      )}
+                    </Empty>
+                  </li>
                 )}
-              </>
+              </ul>
             ) : (
-              pages.map((entry) => {
-                const item = entry[pageLocale];
-                return (
-                  <button
-                    type="button"
-                    className="row page"
-                    key={entry.slug}
-                    disabled={busy || !item}
-                    onClick={() => {
-                      if (item) {
-                        open(entry.kind, item);
-                      }
-                    }}
-                  >
-                    <span>
-                      {entry.title}
-                      {item ? badge(item) : <small>Tradução indisponível</small>}
-                    </span>
-                    <span aria-hidden="true">→</span>
-                  </button>
-                );
-              })
+              <ul className="border-t">
+                {pages.map((entry) => {
+                  const item = entry[pageLocale];
+                  return (
+                    <li key={entry.slug} className="border-b">
+                      <button
+                        type="button"
+                        className={ROW + " min-h-20"}
+                        disabled={busy || !item}
+                        onClick={() => item && open(entry.kind, item)}
+                      >
+                        <span className="min-w-0 flex-1 text-lg">{entry.title}</span>
+                        {item ? (
+                          <Status item={item} />
+                        ) : (
+                          <Badge variant="outline">Tradução indisponível</Badge>
+                        )}
+                        <ChevronRightIcon className="size-5 shrink-0" aria-hidden="true" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
             )}
           </>
         ) : (
           <>
-            <div className="bar back">
-              <button type="button" className="plain" disabled={busy} onClick={back}>
-                ← {tab}
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-4 pb-8">
+              <div className="flex min-w-0 flex-wrap items-center gap-3">
+                <h1
+                  ref={heading}
+                  tabIndex={-1}
+                  className="text-4xl tracking-tight wrap-anywhere outline-none"
+                >
+                  {title}
+                </h1>
+                {form.saved ? (
+                  <Status item={form.saved.item} />
+                ) : (
+                  <Badge variant="outline">Novo</Badge>
+                )}
+              </div>
               {page && (
                 <LanguageToggle
                   locale={pageLocale}
-                  select={switchPage}
+                  select={(locale) => void switchPage(locale)}
                   disabled={busy}
                   missing={!page.en ? "en" : !page.pt ? "pt" : undefined}
                 />
               )}
             </div>
-            <h1 tabIndex={-1} ref={heading}>
-              {title}
-            </h1>
-            {form.saved && (
-              <p>
-                {form.saved.item.status === "published" ? "Publicado" : "Rascunho"}
-                {form.saved.item.draftRevisionId && form.saved.item.status === "published"
-                  ? " · Alterações por publicar"
-                  : ""}
-              </p>
-            )}
-            <fieldset key={form.kind === "projects" ? "projects" : pageLocale} disabled={busy}>
+            <fieldset
+              key={form.kind === "projects" ? "projects" : pageLocale}
+              className="min-w-0"
+              disabled={busy}
+            >
               {form.kind === "projects" ? (
                 <ProjectForm
                   data={form.data}
+                  problems={problems}
                   change={(next) =>
                     change((f) =>
                       f.kind === "projects" ? { ...f, data: patched(f.data, next) } : f,
@@ -545,6 +667,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                   about={form.saved?.item.slug === "about"}
                   locale={pageLocale}
                   data={form.data}
+                  problems={problems}
                   change={(next) =>
                     change((f) => (f.kind === "pages" ? { ...f, data: patched(f.data, next) } : f))
                   }
@@ -553,7 +676,9 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                 />
               ) : (
                 <SiteForm
+                  locale={pageLocale}
                   data={form.data}
+                  problems={problems}
                   change={(next) =>
                     change((f) =>
                       f.kind === "site_copy" ? { ...f, data: patched(f.data, next) } : f,
@@ -562,42 +687,17 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                 />
               )}
             </fieldset>
-            <footer className="bar">
-              <div>
-                <h2>Publicação</h2>
-                {message}
-              </div>
-              <div className="tools">
-                <button
-                  type="button"
-                  disabled={busy || working || (!dirty && !!form.saved)}
-                  onClick={() => submit(form, "save")}
-                >
-                  Guardar rascunho
-                </button>
-                <button
-                  type="button"
-                  disabled={busy || working}
-                  onClick={() => submit(form, "preview")}
-                >
-                  Pré-visualizar
-                </button>
-                <button
-                  type="button"
-                  className="primary"
-                  disabled={busy || working || !pending}
-                  onClick={() => submit(form, "publish")}
-                >
-                  Publicar
-                </button>
-              </div>
-            </footer>
+            <div className="fixed inset-x-0 bottom-0 z-10 grid grid-cols-3 gap-2 border-t bg-background p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] *:px-2 md:hidden">
+              {actions}
+            </div>
             {preview && form.saved && (
               <Preview kind={form.kind} saved={form.saved} close={() => setPreview(false)} />
             )}
           </>
         )}
       </main>
+      {dialog}
+      <Toaster />
     </>
   );
 }

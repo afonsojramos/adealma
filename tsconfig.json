@@ -4,6 +4,9 @@
   "exclude": ["dist"],
   "compilerOptions": {
     "types": ["@cloudflare/workers-types"],
-    "strictNullChecks": true
+    "strictNullChecks": true,
+    "paths": {
+      "@/*": ["./src/*"]
+    }
   }
 }

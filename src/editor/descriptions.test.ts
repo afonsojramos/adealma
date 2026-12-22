@@ -1,44 +1,76 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { projectMedia } from "../public-media";
-import { describePhoto, fillDescription, withEnglish } from "./descriptions";
-import { editableValues, editProject, pinned, projectData, projectFields } from "./model";
+import { describe, describePhoto, withDescriptions } from "./descriptions";
 
 const src = "/_emdash/api/media/file/casa.webp";
-const blank = { src, alt: "", meta: { storageKey: "casa.webp" } };
 const result = { pt: "Janela aberta.", en: "Open window." };
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
-it("keeps English corrections through covers, custom crops and save comparisons", () => {
-  const image = fillDescription(blank, src, result);
-  expect(image.meta?.storageKey).toBe("casa.webp");
-  const saved = projectData(projectFields.parse({ images: [{ image, alt: image.alt }] }));
-  const custom = { ...saved, banner: withEnglish(image, "Window overlooking the garden.") };
-  expect(editProject(custom).banner).toEqual(pinned(custom.banner));
-  expect(editProject(custom).preview).toBeUndefined();
-  expect(editableValues("projects", custom)).not.toEqual(editableValues("projects", saved));
-  const en = projectMedia(custom, "en");
-  expect(en.images[0].alt).toBe(result.en);
-  expect(en.preview.alt).toBe(result.en);
-  expect(en.banner.alt).toBe("Window overlooking the garden.");
-  const pt = projectMedia(custom, "pt");
-  expect([pt.images[0].alt, pt.preview.alt, pt.banner.alt]).toEqual([
-    result.pt,
-    result.pt,
-    result.pt,
-  ]);
+const file = (id: string) => "/_emdash/api/media/file/" + id + ".webp";
+const slide = (id: string, alt = "") => ({ image: { src: file(id), alt }, alt });
+const answer = (url: string) => decodeURIComponent(url).replaceAll(/.*file\/|\.webp$/g, "");
+
+it("describes blank photos and ones that only carry the title, in both languages", async () => {
+  const fetcher = vi.fn((url: string) =>
+    Promise.resolve(Response.json({ pt: "PT " + answer(url), en: "EN " + answer(url) })),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  const data = {
+    images: [slide("d1"), slide("d2", "Escrita à mão"), slide("d1")],
+    banner: { src: file("d3"), alt: "casa nova", meta: { focus: { x: 0, y: 1 } } },
+    preview: { src: file("d4"), alt: "Pátio" },
+  };
+  const next = await withDescriptions(data, "Casa Nova");
+  expect(next.images.map(({ alt }) => alt)).toEqual(["PT d1", "Escrita à mão", "PT d1"]);
+  expect(next.images[1].image).toMatchObject(data.images[1].image);
+  expect(next.banner).toMatchObject({ alt: "PT d3", meta: { altEn: "EN d3", focus: { y: 1 } } });
+  expect(next.preview).toEqual(data.preview);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(projectMedia(next, "en").images[0].alt).toBe("EN d1");
+  // Nothing is left to describe, so saving again costs nothing.
+  expect(await withDescriptions(next, "Casa Nova")).toBe(next);
 });
 
-it("uses the current About language and leaves other photos and manual edits alone", () => {
-  expect(fillDescription(blank, src, result, "en")).toEqual({ ...blank, alt: result.en });
-  expect(fillDescription(blank, src, result, "pt")).toEqual({ ...blank, alt: result.pt });
-  expect(fillDescription(blank, src + "2", result)).toBe(blank);
-  const manual = { ...blank, alt: "Pátio." };
-  expect(fillDescription(manual, src, result)).toBe(manual);
-  expect(fillDescription(withEnglish(blank, "Manual"), src, result).meta?.altEn).toBe("Manual");
+it("uses the page's own language", async () => {
+  vi.stubGlobal("fetch", () => Promise.resolve(Response.json(result)));
+  const next = await withDescriptions({ images: [slide("p1")] }, "About", "en");
+  expect(next.images[0].alt).toBe(result.en);
+});
+
+it("never blocks saving on the model, and tries again on the next save", async () => {
+  const fetcher = vi.fn(() => Promise.resolve(new Response(null, { status: 429 })));
+  vi.stubGlobal("fetch", fetcher);
+  const first = await withDescriptions({ images: [slide("f1")] }, "Casa");
+  expect(first.images[0]).toMatchObject({ alt: "Casa", image: { meta: { altFallback: true } } });
+  vi.stubGlobal("fetch", () => Promise.resolve(Response.json(result)));
+  const second = await withDescriptions(first, "Casa com outro nome");
+  expect(second.images[0].alt).toBe(result.pt);
+  expect(second.images[0].image).not.toHaveProperty("meta.altFallback", true);
+});
+
+it("stops waiting for a hung model and keeps what did arrive", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.stubGlobal("fetch", (url: string) =>
+      url.includes("h1") ? Promise.race<Response>([]) : Promise.resolve(Response.json(result)),
+    );
+    const saving = withDescriptions({ images: [slide("h1"), slide("h2")] }, "Casa");
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect((await saving).images.map(({ alt }) => alt)).toEqual(["Casa", result.pt]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("shares one request between an upload and the save that follows", async () => {
+  const fetcher = vi.fn(() => Promise.resolve(Response.json(result)));
+  vi.stubGlobal("fetch", fetcher);
+  await Promise.all([describe(file("s1")), withDescriptions({ images: [slide("s1")] }, "Casa")]);
+  expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
 it("recovers from one transient failure without repeating the upload", async () => {

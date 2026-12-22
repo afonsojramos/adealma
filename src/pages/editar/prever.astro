@@ -10,7 +10,7 @@ import {
   siteFields,
   pageFields,
   collections,
-  projectProblem,
+  projectProblems,
 } from "../../editor/model";
 import { isLocale } from "../../i18n/ui";
 import { projectMedia } from "../../public-media";
@@ -70,7 +70,7 @@ if (params.get("verificar") === "1") {
 let project: Parameters<typeof previewProject>[2] | undefined;
 if (collection === "projects") {
   const data = projectFields.parse(item.data);
-  if (projectProblem(data) || !data.banner || !data.preview) {
+  if (Object.keys(projectProblems(data)).length || !data.banner || !data.preview) {
     return missing();
   }
   project = {

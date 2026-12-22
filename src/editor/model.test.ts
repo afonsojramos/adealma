@@ -1,17 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  editProject,
   groupPages,
   saveLocalDraft,
   media,
-  pinned,
-  projectData,
   projectFields,
-  projectProblem,
+  projectProblems,
+  pageProblems,
   projectSlug,
   itemSchema,
-  states,
 } from "./model";
 
 const house = projectFields.parse({
@@ -24,27 +21,11 @@ const house = projectFields.parse({
     alt: id,
     image: { id, filename: id + ".webp", provider: "local" },
   })),
-  extra: "preserve",
+  preview: { id: "lista", filename: "lista.webp" },
+  banner: { id: "final", filename: "final.webp" },
 });
 const first = house.images[0];
-const second = house.images[1];
 describe("Project editing", () => {
-  it("binds automatic crops to the first slide after reopening and reordering", () => {
-    const reopened = editProject(projectData(house));
-    expect(reopened.preview).toBeUndefined();
-    const updated = projectData({ ...reopened, images: [second, first] });
-    expect(updated.preview?.src).toBe("/_emdash/api/media/file/jardim.webp");
-    expect(updated.banner).toEqual(updated.preview);
-    expect(updated.banner?.alt).toBe("jardim");
-    expect(updated).toHaveProperty("extra", "preserve");
-  });
-  it("keeps existing artwork and alternative descriptions during status changes", () => {
-    const old = { ...house, banner: { ...first.image, alt: "Fachada" }, preview: second.image };
-    const saved = projectData({ ...editProject(old), sale_status: "sold" });
-    expect(saved.banner).toEqual(pinned(old.banner));
-    expect(saved.preview).toEqual(pinned(old.preview));
-    expect(states[saved.sale_status]).toBe("Vendido");
-  });
   it("resolves new R2 keys and rejects missing and foreign media", () => {
     expect(media.parse({ id: "old", meta: { storageKey: "photo-v2.jpg" } }).src).toBe(
       "/_emdash/api/media/file/photo-v2.jpg",
@@ -67,19 +48,36 @@ describe("Project editing", () => {
     });
     expect(projectSlug(house.title, [existing])).toBe("patio-sao-joao-2");
   });
-  it("requires complete bilingual content, ordered years and described photos", () => {
-    expect(projectProblem(house)).toBe("");
-    for (const change of [
-      { title: " " },
-      { description_pt: "" },
-      { description_en: "" },
-      { date: "25" },
-      { end_date: "2024" },
-      { images: [] },
-      { images: [{ ...first, alt: "" }] },
-    ]) {
-      expect(projectProblem({ ...house, ...change })).not.toBe("");
+  it("asks for every missing part of a project, field by field", () => {
+    expect(projectProblems(house)).toEqual({});
+    for (const [field, change] of Object.entries({
+      title: { title: " " },
+      location: { location: "" },
+      date: { date: "25" },
+      end_date: { end_date: "2024" },
+      preview: { preview: null },
+      banner: { banner: undefined },
+      images: { images: [] },
+      description_pt: { description_pt: "" },
+      description_en: { description_en: "" },
+    })) {
+      expect(Object.keys(projectProblems({ ...house, ...change }))).toEqual([field]);
     }
+  });
+  it("never asks an editor for a photo description", () => {
+    const blank = { ...first, alt: "", image: { ...first.image, alt: "" } };
+    expect(projectProblems({ ...house, images: [blank], banner: blank.image })).toEqual({});
+    expect(
+      pageProblems({ title: "Sobre", paragraphs: [{ text: "Olá" }], images: [blank] }),
+    ).toEqual({});
+  });
+  it("points at the paragraph that is empty", () => {
+    const data = { title: "Sobre", paragraphs: [{ text: "Olá" }, { text: " " }], images: [] };
+    expect(Object.keys(pageProblems(data))).toEqual(["paragraph-1"]);
+    expect(Object.keys(pageProblems({ title: "", paragraphs: [], images: [] }))).toEqual([
+      "title",
+      "paragraphs",
+    ]);
   });
 });
 

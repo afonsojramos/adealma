@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* The editor builds its own stylesheet from src/editor/editor.css. */
+@source not "../editor";
 
 /* Tailwind 4 has no built-in `child` variant; the original config supplied one. */
 @custom-variant child (& > *);

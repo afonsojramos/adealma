@@ -1,79 +1,130 @@
+import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { useId } from "react";
+
+import { Button } from "@/editor/ui/button";
+import { Field, FieldDescription, FieldError, FieldLabel, FieldTitle } from "@/editor/ui/field";
+import { Input } from "@/editor/ui/input";
+import { Textarea } from "@/editor/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "@/editor/ui/toggle-group";
+
 import type { Locale } from "../i18n/ui";
 import { move } from "./gallery";
 import type { Change } from "./gallery";
-import type { ProjectFields, PageFields, SiteFields } from "./model";
+import type { PageFields, Problems, ProjectFields, SiteFields } from "./model";
 import { states } from "./model";
 import Photos from "./Photos";
 import type { Activity } from "./Photos";
+import { Section } from "./Section";
 
 interface Props<T> {
   data: T;
   change: Change<T>;
+  problems: Problems;
   onActivity: (activity: Activity) => void;
   disabled: boolean;
 }
 
-export function ProjectForm({ data, change, onActivity, disabled }: Props<ProjectFields>) {
-  function field(key: "title" | "location" | "date" | "end_date", label: string, year = false) {
-    return (
-      <label>
-        {label}
-        <input
-          inputMode={year ? "numeric" : "text"}
-          maxLength={year ? 4 : 180}
-          value={data[key]}
-          onChange={(e) => change({ [key]: e.target.value })}
+function Text({
+  label,
+  value,
+  onChange,
+  problem,
+  hint,
+  rows,
+  ...input
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  problem?: string;
+  hint?: string;
+  /** Set for text that runs over several lines. */
+  rows?: number;
+} & Pick<React.ComponentProps<"input">, "lang" | "inputMode" | "maxLength" | "className">) {
+  const id = useId();
+  const shared = {
+    id,
+    value,
+    lang: input.lang,
+    "aria-invalid": !!problem,
+    "aria-describedby": problem ? id + "-problem" : undefined,
+  };
+  return (
+    <Field data-invalid={!!problem} className={input.className}>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      {rows ? (
+        <Textarea
+          {...shared}
+          style={{ minHeight: rows * 1.5 + 1.1 + "rem" }}
+          onChange={(e) => onChange(e.target.value)}
         />
-      </label>
-    );
-  }
+      ) : (
+        <Input
+          {...shared}
+          inputMode={input.inputMode}
+          maxLength={input.maxLength}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      )}
+      {hint && <FieldDescription>{hint}</FieldDescription>}
+      <FieldError id={id + "-problem"}>{problem}</FieldError>
+    </Field>
+  );
+}
+
+export function ProjectForm({ data, change, problems, ...photos }: Props<ProjectFields>) {
+  const field = (
+    key: "title" | "location" | "date" | "end_date" | "description_pt" | "description_en",
+  ) => ({
+    value: data[key],
+    problem: problems[key],
+    onChange: (value: string) => change({ [key]: value }),
+  });
   return (
     <>
-      <section>
-        <h2>Informação geral</h2>
-        <div className="grid">
-          {field("title", "Nome do projeto")}
-          {field("location", "Localização")}
-          {field("date", "Ano de início", true)}
-          {field("end_date", "Ano de conclusão (opcional)", true)}
+      <Section title="Projeto">
+        <div className="grid gap-5 sm:grid-cols-2">
+          <Text label="Nome" maxLength={180} {...field("title")} />
+          <Text label="Localização" maxLength={180} {...field("location")} />
+          <Text label="Ano de início" inputMode="numeric" maxLength={4} {...field("date")} />
+          <Text
+            label="Ano de conclusão (opcional)"
+            inputMode="numeric"
+            maxLength={4}
+            {...field("end_date")}
+          />
+          <Field className="sm:col-span-2">
+            <FieldTitle>Estado</FieldTitle>
+            <ToggleGroup
+              aria-label="Estado do projeto"
+              variant="outline"
+              className="!w-fit flex-wrap"
+              value={[data.sale_status]}
+              onValueChange={(value) => {
+                const next = (["ongoing", "on_sale", "sold"] as const).find(
+                  (key) => key === value[0],
+                );
+                if (next) {
+                  change({ sale_status: next });
+                }
+              }}
+            >
+              {(["ongoing", "on_sale", "sold"] as const).map((key) => (
+                <ToggleGroupItem key={key} value={key}>
+                  {states[key]}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          </Field>
         </div>
-        <fieldset className="states">
-          <legend>Estado do projeto</legend>
-          {(["ongoing", "on_sale", "sold"] as const).map((key) => (
-            <label key={key}>
-              <input
-                type="radio"
-                name="estado"
-                checked={key === data.sale_status}
-                onChange={() => change({ sale_status: key })}
-              />
-              {states[key]}
-            </label>
-          ))}
-        </fieldset>
-      </section>
-      <Photos project data={data} change={change} onActivity={onActivity} disabled={disabled} />
-      <section>
-        <h2>Descrição</h2>
-        <label>
-          Português
-          <textarea
-            rows={6}
-            lang="pt-PT"
-            value={data.description_pt}
-            onChange={(e) => change({ description_pt: e.target.value })}
-          />
-        </label>
-        <label>
-          Inglês
-          <textarea
-            rows={6}
-            lang="en"
-            value={data.description_en}
-            onChange={(e) => change({ description_en: e.target.value })}
-          />
-        </label>
-      </section>
+      </Section>
+      <Photos project data={data} change={change} problems={problems} {...photos} />
+      <Section title="Descrição" hint="O texto que apresenta o projeto, nas duas línguas do site.">
+        <div className="grid gap-5 xl:grid-cols-2">
+          <Text label="Português" lang="pt-PT" rows={7} {...field("description_pt")} />
+          <Text label="Inglês" lang="en" rows={7} {...field("description_en")} />
+        </div>
+      </Section>
     </>
   );
 }
@@ -81,99 +132,106 @@ export function ProjectForm({ data, change, onActivity, disabled }: Props<Projec
 export function PageForm({
   data,
   change,
-  onActivity,
-  disabled,
+  problems,
   about,
   locale,
+  ...photos
 }: Props<PageFields> & { about: boolean; locale: Locale }) {
   const rows = data.paragraphs;
-  function set(paragraphs: PageFields["paragraphs"]) {
-    change({ paragraphs });
-  }
+  const lang = locale === "en" ? "en" : "pt-PT";
+  const set = (paragraphs: PageFields["paragraphs"]) => change({ paragraphs });
   return (
     <>
-      <section>
-        <h2>Texto da página</h2>
-        <label>
-          Título
-          <input value={data.title} onChange={(e) => change({ title: e.target.value })} />
-        </label>
-        {rows.map((row, i) => (
-          <div key={i}>
-            <label>
-              Parágrafo {i + 1}
-              <textarea
+      <Section title="Texto">
+        <div className="flex flex-col gap-6">
+          <Text
+            label="Título"
+            lang={lang}
+            value={data.title}
+            problem={problems.title}
+            onChange={(title) => change({ title })}
+          />
+          {rows.map((row, i) => (
+            <div key={i} className="flex flex-col gap-2">
+              <Text
+                label={"Parágrafo " + (i + 1)}
+                lang={lang}
                 rows={4}
                 value={row.text}
-                onChange={(e) => set(rows.with(i, { text: e.target.value }))}
+                problem={problems["paragraph-" + i]}
+                onChange={(text) => set(rows.with(i, { text }))}
               />
-            </label>
-            <div className="tools">
-              <button
-                type="button"
-                aria-label={"Subir parágrafo " + (i + 1)}
-                disabled={!i}
-                onClick={() => set(move(rows, i, i - 1))}
-              >
-                ↑
-              </button>
-              <button
-                type="button"
-                aria-label={"Descer parágrafo " + (i + 1)}
-                disabled={i === rows.length - 1}
-                onClick={() => set(move(rows, i, i + 1))}
-              >
-                ↓
-              </button>
-              <button
-                type="button"
-                className="remove"
-                disabled={rows.length === 1}
-                onClick={() => set(rows.filter((_, idx) => idx !== i))}
-              >
-                Retirar
-              </button>
+              <div className="flex justify-end gap-1">
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={"Subir parágrafo " + (i + 1)}
+                  disabled={!i}
+                  onClick={() => set(move(rows, i, i - 1))}
+                >
+                  <ArrowUpIcon />
+                </Button>
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={"Descer parágrafo " + (i + 1)}
+                  disabled={i === rows.length - 1}
+                  onClick={() => set(move(rows, i, i + 1))}
+                >
+                  <ArrowDownIcon />
+                </Button>
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={"Retirar parágrafo " + (i + 1)}
+                  disabled={rows.length === 1}
+                  onClick={() => set(rows.toSpliced(i, 1))}
+                >
+                  <Trash2Icon />
+                </Button>
+              </div>
             </div>
-          </div>
-        ))}
-        <button type="button" onClick={() => set([...rows, { text: "" }])}>
-          + Adicionar parágrafo
-        </button>
-      </section>
-      {about && (
-        <Photos
-          data={data}
-          locale={locale}
-          change={change}
-          onActivity={onActivity}
-          disabled={disabled}
-        />
-      )}
+          ))}
+          <Button
+            variant="outline"
+            className="self-start"
+            onClick={() => set([...rows, { text: "" }])}
+          >
+            <PlusIcon /> Adicionar parágrafo
+          </Button>
+          <FieldError>{problems.paragraphs}</FieldError>
+        </div>
+      </Section>
+      {about && <Photos data={data} change={change} {...photos} />}
     </>
   );
 }
 
-export function SiteForm({ data, change }: Pick<Props<SiteFields>, "data" | "change">) {
+export function SiteForm({
+  data,
+  change,
+  problems,
+  locale,
+}: Pick<Props<SiteFields>, "data" | "change" | "problems"> & { locale: Locale }) {
+  const lang = locale === "en" ? "en" : "pt-PT";
+  const field = (key: "site_name" | "site_slogan" | "description") => ({
+    lang,
+    value: data[key],
+    problem: problems[key],
+    onChange: (value: string) => change({ [key]: value }),
+  });
   return (
-    <section>
-      <h2>Identidade do site</h2>
-      <label>
-        Nome do site
-        <input value={data.site_name} onChange={(e) => change({ site_name: e.target.value })} />
-      </label>
-      <label>
-        Slogan
-        <input value={data.site_slogan} onChange={(e) => change({ site_slogan: e.target.value })} />
-      </label>
-      <label>
-        Texto da página inicial
-        <textarea
+    <Section title="Identidade">
+      <div className="flex flex-col gap-5">
+        <Text label="Nome do site" {...field("site_name")} />
+        <Text label="Slogan" {...field("site_slogan")} />
+        <Text
+          label="Texto da página inicial"
           rows={6}
-          value={data.description}
-          onChange={(e) => change({ description: e.target.value })}
+          hint="Também aparece nos resultados dos motores de pesquisa."
+          {...field("description")}
         />
-      </label>
-      <p>Este texto também aparece na descrição do site nos motores de pesquisa.</p>
-    </section>
+      </div>
+    </Section>
   );
 }

@@ -1,7 +1,9 @@
 import { z } from "astro/zod";
 
 import type { Locale } from "../i18n/ui";
+import type { PhotoSet } from "./gallery";
 import type { Photo } from "./model";
+import { cover } from "./model";
 
 const sentence = z
   .string()
@@ -32,18 +34,88 @@ export async function describePhoto(src: string, signal: AbortSignal) {
   return descriptions.parse(await response.json());
 }
 
-export function withEnglish(photo: Photo, altEn: string): Photo {
-  return { ...photo, meta: { ...photo.meta, altEn } };
+// Start as soon as a photo is stored, so saving rarely has to wait. A failure
+// is forgotten and tried again on the next save.
+const pending = new Map<string, Promise<Descriptions>>();
+export function describe(src: string) {
+  const started = pending.get(src);
+  if (started) {
+    return started;
+  }
+  const request = describePhoto(src, new AbortController().signal);
+  pending.set(src, request);
+  request.catch(() => pending.delete(src));
+  return request;
 }
 
-// Match by immutable file path, since the editor may have moved or removed
-// photos, chosen a crop or typed a description while the model was running.
-export function fillDescription(photo: Photo, src: string, result: Descriptions, locale?: Locale) {
-  if (photo.src !== src || photo.alt.trim()) {
-    return photo;
+/** Older photos carry the project name, which says nothing about the picture. */
+function needsText(photo: Photo, title: string) {
+  const alt = photo.alt.trim().toLowerCase();
+  return !alt || !!photo.meta?.altFallback || alt === title.trim().toLowerCase();
+}
+
+const DEADLINE = 20_000;
+const AT_ONCE = 3;
+/**
+ * Give every photo a description before saving. Nobody sees these in the
+ * editor, so a photo the model cannot describe in time takes the title instead
+ * of holding up the save.
+ */
+export async function withDescriptions<T extends PhotoSet>(
+  data: T,
+  title: string,
+  locale?: Locale,
+): Promise<T> {
+  const photos = [...data.images.map(cover), data.banner, data.preview];
+  const waiting = new Set(
+    photos.flatMap((photo) => (photo && needsText(photo, title) ? [photo.src] : [])),
+  );
+  if (!waiting.size) {
+    return data;
   }
-  if (locale) {
-    return { ...photo, alt: result[locale] };
+  const results = new Map<string, Descriptions>();
+  const queue = waiting.values();
+  async function work() {
+    for (const src of queue) {
+      const result = await describe(src).catch(() => null);
+      if (result) {
+        results.set(src, result);
+      }
+    }
   }
-  return withEnglish({ ...photo, alt: result.pt }, photo.meta?.altEn?.trim() || result.en);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    Promise.all(Array.from({ length: AT_ONCE }, work)),
+    new Promise((resolve) => {
+      timer = setTimeout(resolve, DEADLINE);
+    }),
+  ]);
+  clearTimeout(timer);
+
+  function fill(photo: Photo): Photo {
+    if (!needsText(photo, title)) {
+      return photo;
+    }
+    const result = results.get(photo.src);
+    if (!result) {
+      return {
+        ...photo,
+        alt: photo.alt.trim() || title,
+        meta: { ...photo.meta, altFallback: true },
+      };
+    }
+    const meta = { ...photo.meta, altFallback: undefined };
+    return locale
+      ? { ...photo, alt: result[locale], meta }
+      : { ...photo, alt: result.pt, meta: { ...meta, altEn: result.en } };
+  }
+  return {
+    ...data,
+    images: data.images.map((slide) => {
+      const image = fill(cover(slide));
+      return { ...slide, image, alt: image.alt };
+    }),
+    ...(data.banner && { banner: fill(data.banner) }),
+    ...(data.preview && { preview: fill(data.preview) }),
+  };
 }
