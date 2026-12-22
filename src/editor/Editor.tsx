@@ -172,6 +172,8 @@ function Preview({ saved, kind, close }: { saved: Saved; kind: Collection; close
           </Button>
         </div>
         <iframe
+          // A new frame per language, since moving one adds to the browser's history.
+          key={locale}
           title="Pré-visualização do rascunho"
           className="w-full flex-1"
           src={previewUrl(kind, saved, locale)}
@@ -220,7 +222,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
   const [error, setError] = useState("");
   const [attempted, setAttempted] = useState(false);
   const [preview, setPreview] = useState(false);
-  const { confirm, dialog } = useConfirm();
+  const { confirm, dismiss, dialog } = useConfirm();
   const heading = useRef<HTMLHeadingElement>(null);
   const signedOut = useRef(false);
   const sessions = useRef(0);
@@ -252,7 +254,8 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
   function commit(task: () => Promise<void>) {
     saving.current = true;
     void run(task).finally(() => {
-      saving.current = false;
+      // Signing out leaves the page. Nothing new may open in the meantime.
+      saving.current = signedOut.current;
     });
   }
   const refresh = useCallback(
@@ -283,6 +286,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty, busy, unsent]);
   function show(next: Opened | null) {
+    dismiss();
     sessions.current += 1;
     setForm(next && { ...next, session: sessions.current });
     setPreview(false);
@@ -303,25 +307,33 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
   }
   /** Find what an address points at, or null when it is no longer there. */
   async function find(place: Place): Promise<Opened | null> {
-    if (place.view === "new") {
+    // A bookmark or a refresh arrives before the lists do.
+    const known = projects.length || pages.length ? { list: projects, groups: pages } : null;
+    if (place.view === "new" || place.view === "draft") {
+      // Naming a project needs the others, but new work can start without them.
+      if (!known) {
+        await refresh().catch(() => null);
+      }
+      if (place.view === "draft") {
+        const localKey = prefix + place.id;
+        const draft = localDrafts(prefix).find(({ key }) => key === localKey);
+        return draft ? { kind: "projects", saved: null, localKey, data: draft.data } : null;
+      }
       const date = String(new Date().getFullYear());
       return { kind: "projects", saved: null, data: projectFields.parse({ date }) };
     }
-    if (place.view === "draft") {
-      const localKey = prefix + place.id;
-      const draft = localDrafts(prefix).find(({ key }) => key === localKey);
-      return draft ? { kind: "projects", saved: null, localKey, data: draft.data } : null;
+    function search({ list, groups }: NonNullable<typeof known>) {
+      if (place.view === "project") {
+        const item = list.find(({ id, slug }) => (slug ?? id) === place.id);
+        return item && { kind: "projects" as const, item };
+      }
+      const group = place.view === "page" && groups.find(({ slug }) => slug === place.id);
+      const item = group && place.view === "page" && group[place.locale];
+      return group && item ? { kind: group.kind, item } : undefined;
     }
-    // A bookmark or a refresh arrives before the lists do.
-    const { list, groups } =
-      projects.length || pages.length ? { list: projects, groups: pages } : await refresh();
-    if (place.view === "project") {
-      const item = list.find(({ id, slug }) => (slug ?? id) === place.id);
-      return item ? load("projects", item) : null;
-    }
-    const group = place.view === "page" && groups.find(({ slug }) => slug === place.id);
-    const item = group && place.view === "page" && group[place.locale];
-    return group && item ? load(group.kind, item) : null;
+    // The lists on hand can be older than what was just saved.
+    const match = (known && search(known)) ?? search(await refresh());
+    return match ? load(match.kind, match.item) : null;
   }
   function arrive(place: Place) {
     const before = shown.current;
@@ -348,7 +360,8 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
           throw new Error("Este conteúdo já não existe.");
         }
         show(found);
-        setPreview(!!place.preview && !!found.saved);
+        // The preview may have been opened or closed while this was loading.
+        setPreview(!!shown.current?.preview && !!found.saved);
       } catch (error_) {
         // Fall back to the list, where there is something to choose from.
         if (current()) {
@@ -362,11 +375,21 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
       }
     });
   }
+  function waitForSave() {
+    if (saving.current) {
+      toast("Aguarde um momento.", { id: "wait" });
+    }
+    return saving.current;
+  }
+  function visit(place: Place) {
+    if (!waitForSave()) {
+      history.go(place);
+    }
+  }
   const history = useHistory({
     arrive,
     mayLeave: (next) => {
-      if (saving.current) {
-        toast("A guardar. Aguarde um momento.");
+      if (waitForSave()) {
         return false;
       }
       return (
@@ -635,14 +658,14 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                     key={key}
                     aria-pressed={tab === key}
                     className="rounded-sm underline-offset-8 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:underline aria-[pressed=false]:text-muted-foreground"
-                    onClick={() => tab !== key && history.go({ view: key })}
+                    onClick={() => tab !== key && visit({ view: key })}
                   >
                     {key === "projects" ? "Projetos" : "Páginas"}
                   </button>
                 ))}
               </div>
               {tab === "projects" && (
-                <Button disabled={busy} onClick={() => history.go({ view: "new" })}>
+                <Button disabled={busy} onClick={() => visit({ view: "new" })}>
                   <PlusIcon /> Novo projeto
                 </Button>
               )}
@@ -655,7 +678,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                       type="button"
                       className={ROW + " -ml-4 min-w-0 flex-1"}
                       disabled={busy}
-                      onClick={() => history.go({ view: "draft", id: key.slice(prefix.length) })}
+                      onClick={() => visit({ view: "draft", id: key.slice(prefix.length) })}
                     >
                       <span className="flex h-16 w-22 shrink-0 items-center justify-center rounded-md bg-muted">
                         <PencilIcon className="size-4" aria-hidden="true" />
@@ -685,7 +708,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                         type="button"
                         className={FULL_ROW}
                         disabled={busy}
-                        onClick={() => history.go({ view: "project", id: item.slug ?? item.id })}
+                        onClick={() => visit({ view: "project", id: item.slug ?? item.id })}
                       >
                         <span className="w-22 shrink-0">
                           {image && <Crop photo={cover(image)} slot="carousel" />}
@@ -730,7 +753,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                         className={FULL_ROW + " min-h-20"}
                         disabled={busy || !item}
                         onClick={() =>
-                          item && history.go({ view: "page", id: entry.slug, locale: item.locale })
+                          item && visit({ view: "page", id: entry.slug, locale: item.locale })
                         }
                       >
                         <span className="min-w-0 flex-1 text-lg">{entry.title}</span>
