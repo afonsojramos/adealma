@@ -130,6 +130,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
   const [locals, setLocals] = useState<Array<LocalDraft>>([]);
   const [form, setForm] = useState<Editing | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [generating, setGenerating] = useState(false);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -303,6 +304,8 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
     <div className="message" aria-live="polite">
       {error ? (
         <span role="alert">{error}</span>
+      ) : generating ? (
+        "A gerar descrições…"
       ) : busy ? (
         "A aguardar…"
       ) : (
@@ -518,20 +521,19 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                   data={form.data}
                   change={(data) => change({ ...form, data })}
                   onBusy={setBusy}
+                  onGenerating={setGenerating}
                 />
               ) : form.kind === "pages" ? (
                 <PageForm
                   about={form.saved?.item.slug === "about"}
+                  locale={pageLocale}
                   data={form.data}
                   change={(data) => change({ ...form, data })}
                   onBusy={setBusy}
+                  onGenerating={setGenerating}
                 />
               ) : (
-                <SiteForm
-                  data={form.data}
-                  change={(data) => change({ ...form, data })}
-                  onBusy={setBusy}
-                />
+                <SiteForm data={form.data} change={(data) => change({ ...form, data })} />
               )}
             </fieldset>
             <footer className="bar">
@@ -542,18 +544,22 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
               <div className="tools">
                 <button
                   type="button"
-                  disabled={busy || (!dirty && !!form.saved)}
+                  disabled={busy || generating || (!dirty && !!form.saved)}
                   onClick={() => submit(form, "save")}
                 >
                   Guardar rascunho
                 </button>
-                <button type="button" disabled={busy} onClick={() => submit(form, "preview")}>
+                <button
+                  type="button"
+                  disabled={busy || generating}
+                  onClick={() => submit(form, "preview")}
+                >
                   Pré-visualizar
                 </button>
                 <button
                   type="button"
                   className="primary"
-                  disabled={busy || !pending}
+                  disabled={busy || generating || !pending}
                   onClick={() => submit(form, "publish")}
                 >
                   Publicar

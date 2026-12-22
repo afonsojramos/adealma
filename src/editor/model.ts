@@ -15,7 +15,10 @@ export const media = z
       .regex(/^[\w-]+$/)
       .optional(),
     filename: z.string().optional(),
-    meta: z.looseObject({ storageKey: z.string().optional() }).nullish(),
+    // Project galleries and both crops share one entry across locales.
+    meta: z
+      .looseObject({ storageKey: z.string().optional(), altEn: z.string().optional() })
+      .nullish(),
     alt: z
       .string()
       .nullish()
@@ -118,7 +121,9 @@ export function cover(slide: Slide) {
 export function editProject(data: ProjectFields): ProjectFields {
   const first = data.images[0];
   const automatic = (image: Photo | null | undefined) =>
-    image?.src === first?.image.src && image?.alt === first?.alt;
+    image?.src === first?.image.src &&
+    image?.alt === first?.alt &&
+    image?.meta?.altEn === first?.image.meta?.altEn;
   return {
     ...data,
     banner: automatic(data.banner) ? undefined : data.banner,
@@ -192,10 +197,10 @@ export function saveLocalDraft(
 }
 
 function image(value: Photo | null | undefined) {
-  return value ? [value.src, value.alt] : null;
+  return value ? [value.src, value.alt, value.meta?.altEn] : null;
 }
 function slides(rows: Array<Slide>) {
-  return rows.map((row) => [row.image.src, row.alt]);
+  return rows.map((row) => [row.image.src, row.alt, row.image.meta?.altEn]);
 }
 // A PUT can return a concurrent writer's revision after rereading the row.
 // Compare the editable fields, ignoring provider-generated image metadata.

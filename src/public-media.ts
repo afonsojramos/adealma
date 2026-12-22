@@ -1,6 +1,8 @@
 import { z } from "astro/zod";
 
 import { media } from "./editor/model";
+import type { Photo } from "./editor/model";
+import type { Locale } from "./i18n/ui";
 
 const slide = z.object({ image: media, alt: z.string().nullish() });
 
@@ -17,10 +19,24 @@ export function publicGallery(rows: unknown) {
       : [];
   });
 }
-export function projectMedia(data: { images: unknown; banner: unknown; preview: unknown }) {
-  const images = publicGallery(data.images);
-  const banner = media.safeParse(data.banner).data;
-  const preview = media.safeParse(data.preview).data;
+export function projectMedia(
+  data: { images: unknown; banner: unknown; preview: unknown },
+  locale: Locale = "en",
+) {
+  function localizedAlt(photo: Photo, alt = photo.alt) {
+    const english = photo.meta?.altEn?.trim();
+    return locale === "en" && english ? english : alt;
+  }
+  function crop(value: unknown) {
+    const photo = media.safeParse(value).data;
+    return photo && { ...photo, alt: localizedAlt(photo) };
+  }
+  const images = publicGallery(data.images).map(({ image, alt }) => ({
+    image: { ...image, alt: localizedAlt(image) },
+    alt: localizedAlt(image, alt),
+  }));
+  const banner = crop(data.banner);
+  const preview = crop(data.preview);
   const fallback = images[0]?.image ??
     banner ??
     preview ?? { src: "/images/og.png", alt: "a de alma" };

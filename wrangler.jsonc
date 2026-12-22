@@ -12,7 +12,9 @@
     { "pattern": "www.adealma.pt", "custom_domain": true },
   ],
   "compatibility_flags": ["nodejs_compat"],
+  "ai": { "binding": "AI", "remote": true },
   "images": {
+    "binding": "IMAGES",
     "url_transformations": {
       "enabled": true,
       "allowed_origins": ["adealma.pt"],

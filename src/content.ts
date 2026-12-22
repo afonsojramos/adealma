@@ -55,9 +55,8 @@ export interface SiteCopy {
  * `sale_status`; `data.slug` is the entry's own slug. Both are renamed back
  * when read.
  *
- * A project is one entry rather than one per locale: only the description
- * differs between languages, so both descriptions live on the same entry and
- * the rest is edited once.
+ * One project entry holds both languages. The project description and
+ * photo alt text can differ by language. The rest is edited once.
  */
 interface ProjectRow extends Omit<Project, "endDate" | "status"> {
   end_date: string;
@@ -214,7 +213,7 @@ async function loadProjects(locale: Locale): Promise<Array<ProjectEntry>> {
       .filter(hasKnownStatus)
       .map(({ end_date, sale_status, description_en, description_pt, ...data }) => ({
         ...data,
-        ...projectMedia(data),
+        ...projectMedia(data, locale),
         endDate: end_date,
         status: sale_status,
         description: locale === "pt" ? description_pt : description_en,

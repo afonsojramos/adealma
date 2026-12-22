@@ -13,6 +13,7 @@ import {
   projectProblem,
 } from "../../editor/model";
 import { isLocale } from "../../i18n/ui";
+import { projectMedia } from "../../public-media";
 
 const { user, emdash } = Astro.locals;
 const headers = {
@@ -77,8 +78,7 @@ if (collection === "projects") {
     status: data.sale_status,
     slug: item.slug ?? "",
     endDate: data.end_date,
-    banner: data.banner,
-    preview: data.preview,
+    ...projectMedia({ images: data.images, banner: data.banner, preview: data.preview }, locale),
     description: locale === "pt" ? data.description_pt : data.description_en,
   };
   previewProject(Astro.locals, locale, project);
