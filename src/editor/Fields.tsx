@@ -1,16 +1,19 @@
 import type { Locale } from "../i18n/ui";
+import { move } from "./gallery";
+import type { Change } from "./gallery";
 import type { ProjectFields, PageFields, SiteFields } from "./model";
 import { states } from "./model";
-import Photos, { move } from "./Photos";
+import Photos from "./Photos";
+import type { Activity } from "./Photos";
 
 interface Props<T> {
   data: T;
-  change: (data: T) => void;
-  onBusy: (busy: boolean) => void;
-  onGenerating: (active: boolean) => void;
+  change: Change<T>;
+  onActivity: (activity: Activity) => void;
+  disabled: boolean;
 }
 
-export function ProjectForm({ data, change, onBusy, onGenerating }: Props<ProjectFields>) {
+export function ProjectForm({ data, change, onActivity, disabled }: Props<ProjectFields>) {
   function field(key: "title" | "location" | "date" | "end_date", label: string, year = false) {
     return (
       <label>
@@ -19,7 +22,7 @@ export function ProjectForm({ data, change, onBusy, onGenerating }: Props<Projec
           inputMode={year ? "numeric" : "text"}
           maxLength={year ? 4 : 180}
           value={data[key]}
-          onChange={(e) => change({ ...data, [key]: e.target.value })}
+          onChange={(e) => change({ [key]: e.target.value })}
         />
       </label>
     );
@@ -42,21 +45,14 @@ export function ProjectForm({ data, change, onBusy, onGenerating }: Props<Projec
                 type="radio"
                 name="estado"
                 checked={key === data.sale_status}
-                onChange={() => change({ ...data, sale_status: key })}
+                onChange={() => change({ sale_status: key })}
               />
               {states[key]}
             </label>
           ))}
         </fieldset>
       </section>
-      <Photos
-        images={data.images}
-        project={data}
-        onProject={change}
-        onChange={(images) => change({ ...data, images })}
-        onBusy={onBusy}
-        onGenerating={onGenerating}
-      />
+      <Photos project data={data} change={change} onActivity={onActivity} disabled={disabled} />
       <section>
         <h2>Descrição</h2>
         <label>
@@ -65,7 +61,7 @@ export function ProjectForm({ data, change, onBusy, onGenerating }: Props<Projec
             rows={6}
             lang="pt-PT"
             value={data.description_pt}
-            onChange={(e) => change({ ...data, description_pt: e.target.value })}
+            onChange={(e) => change({ description_pt: e.target.value })}
           />
         </label>
         <label>
@@ -74,7 +70,7 @@ export function ProjectForm({ data, change, onBusy, onGenerating }: Props<Projec
             rows={6}
             lang="en"
             value={data.description_en}
-            onChange={(e) => change({ ...data, description_en: e.target.value })}
+            onChange={(e) => change({ description_en: e.target.value })}
           />
         </label>
       </section>
@@ -85,14 +81,14 @@ export function ProjectForm({ data, change, onBusy, onGenerating }: Props<Projec
 export function PageForm({
   data,
   change,
-  onBusy,
-  onGenerating,
+  onActivity,
+  disabled,
   about,
   locale,
 }: Props<PageFields> & { about: boolean; locale: Locale }) {
   const rows = data.paragraphs;
   function set(paragraphs: PageFields["paragraphs"]) {
-    change({ ...data, paragraphs });
+    change({ paragraphs });
   }
   return (
     <>
@@ -100,7 +96,7 @@ export function PageForm({
         <h2>Texto da página</h2>
         <label>
           Título
-          <input value={data.title} onChange={(e) => change({ ...data, title: e.target.value })} />
+          <input value={data.title} onChange={(e) => change({ title: e.target.value })} />
         </label>
         {rows.map((row, i) => (
           <div key={i}>
@@ -146,11 +142,11 @@ export function PageForm({
       </section>
       {about && (
         <Photos
-          images={data.images}
+          data={data}
           locale={locale}
-          onBusy={onBusy}
-          onGenerating={onGenerating}
-          onChange={(images) => change({ ...data, images })}
+          change={change}
+          onActivity={onActivity}
+          disabled={disabled}
         />
       )}
     </>
@@ -163,24 +159,18 @@ export function SiteForm({ data, change }: Pick<Props<SiteFields>, "data" | "cha
       <h2>Identidade do site</h2>
       <label>
         Nome do site
-        <input
-          value={data.site_name}
-          onChange={(e) => change({ ...data, site_name: e.target.value })}
-        />
+        <input value={data.site_name} onChange={(e) => change({ site_name: e.target.value })} />
       </label>
       <label>
         Slogan
-        <input
-          value={data.site_slogan}
-          onChange={(e) => change({ ...data, site_slogan: e.target.value })}
-        />
+        <input value={data.site_slogan} onChange={(e) => change({ site_slogan: e.target.value })} />
       </label>
       <label>
         Texto da página inicial
         <textarea
           rows={6}
           value={data.description}
-          onChange={(e) => change({ ...data, description: e.target.value })}
+          onChange={(e) => change({ description: e.target.value })}
         />
       </label>
       <p>Este texto também aparece na descrição do site nos motores de pesquisa.</p>

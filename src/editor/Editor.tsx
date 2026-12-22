@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Locale } from "../i18n/ui";
 import { entries, failure, logout, previewUrl, publish, read, save } from "./api";
 import { PageForm, ProjectForm, SiteForm } from "./Fields";
+import { patched } from "./gallery";
 import {
   editProject,
   saveLocalDraft,
@@ -16,6 +17,8 @@ import {
   states,
 } from "./model";
 import type { Collection, Item, PageFields, ProjectFields, Saved, SiteFields } from "./model";
+import { Crop } from "./PhotoPanel";
+import { IDLE } from "./Photos";
 
 type Form =
   | { kind: "projects"; data: ProjectFields }
@@ -130,7 +133,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
   const [locals, setLocals] = useState<Array<LocalDraft>>([]);
   const [form, setForm] = useState<Editing | null>(null);
   const [dirty, setDirty] = useState(false);
-  const [generating, setGenerating] = useState(false);
+  const [activity, setActivity] = useState(IDLE);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -166,8 +169,11 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
       .catch((error_: unknown) => setError(failure(error_)))
       .finally(() => setBusy(false));
   }, [refresh]);
+  // Failed uploads exist only in this form until they are sent again.
+  const unsent = activity.uploading || activity.failed;
+  const working = activity.uploading || activity.generating;
   useEffect(() => {
-    if (!dirty && !busy) {
+    if (!dirty && !busy && !unsent) {
       return;
     }
     function warn(e: BeforeUnloadEvent) {
@@ -177,7 +183,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
     }
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty, busy]);
+  }, [dirty, busy, unsent]);
   function show(next: Editing | null) {
     setForm(next);
     if (next?.saved && next.kind !== "projects") {
@@ -189,8 +195,9 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
     window.scrollTo(0, 0);
     requestAnimationFrame(() => heading.current?.focus({ preventScroll: true }));
   }
-  function change(next: Editing) {
-    setForm(next);
+  // Uploads and descriptions can finish between a keystroke and its render.
+  function change(update: (current: Editing) => Editing) {
+    setForm((current) => current && update(current));
     setDirty(true);
     setNotice("");
     setError("");
@@ -216,7 +223,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
     });
   }
   function canLeave() {
-    return !dirty || window.confirm("Sair sem guardar as alterações?");
+    return (!dirty && !unsent) || window.confirm("Sair sem guardar as alterações?");
   }
   function back() {
     if (!canLeave()) {
@@ -262,9 +269,10 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
     if (
       action === "publish" &&
       !window.confirm(
-        current.kind === "projects"
-          ? "Publicar este projeto em português e inglês?"
-          : "Publicar as alterações em " + language(pageLocale).toLowerCase() + "?",
+        (activity.failed ? "Há fotografias que não foram enviadas. " : "") +
+          (current.kind === "projects"
+            ? "Publicar este projeto em português e inglês?"
+            : "Publicar as alterações em " + language(pageLocale).toLowerCase() + "?"),
       )
     ) {
       return;
@@ -304,7 +312,9 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
     <div className="message" aria-live="polite">
       {error ? (
         <span role="alert">{error}</span>
-      ) : generating ? (
+      ) : activity.uploading ? (
+        "A enviar fotografias…"
+      ) : activity.generating ? (
         "A gerar descrições…"
       ) : busy ? (
         "A aguardar…"
@@ -323,7 +333,10 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
     if (!page || !item || locale === pageLocale) {
       return;
     }
-    if (dirty && !window.confirm("Mudar de idioma e perder as alterações por guardar?")) {
+    if (
+      (dirty || unsent) &&
+      !window.confirm("Mudar de idioma e perder as alterações por guardar?")
+    ) {
       return;
     }
     open(page.kind, item);
@@ -447,7 +460,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                       onClick={() => open("projects", item)}
                     >
                       <span className="name">
-                        {image && <img src={image.src} alt="" loading="lazy" />}
+                        {image && <Crop photo={image} slot="carousel" />}
                         <span>
                           {data?.title || item.slug}
                           {badge(item)}
@@ -519,21 +532,34 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
               {form.kind === "projects" ? (
                 <ProjectForm
                   data={form.data}
-                  change={(data) => change({ ...form, data })}
-                  onBusy={setBusy}
-                  onGenerating={setGenerating}
+                  change={(next) =>
+                    change((f) =>
+                      f.kind === "projects" ? { ...f, data: patched(f.data, next) } : f,
+                    )
+                  }
+                  onActivity={setActivity}
+                  disabled={busy}
                 />
               ) : form.kind === "pages" ? (
                 <PageForm
                   about={form.saved?.item.slug === "about"}
                   locale={pageLocale}
                   data={form.data}
-                  change={(data) => change({ ...form, data })}
-                  onBusy={setBusy}
-                  onGenerating={setGenerating}
+                  change={(next) =>
+                    change((f) => (f.kind === "pages" ? { ...f, data: patched(f.data, next) } : f))
+                  }
+                  onActivity={setActivity}
+                  disabled={busy}
                 />
               ) : (
-                <SiteForm data={form.data} change={(data) => change({ ...form, data })} />
+                <SiteForm
+                  data={form.data}
+                  change={(next) =>
+                    change((f) =>
+                      f.kind === "site_copy" ? { ...f, data: patched(f.data, next) } : f,
+                    )
+                  }
+                />
               )}
             </fieldset>
             <footer className="bar">
@@ -544,14 +570,14 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
               <div className="tools">
                 <button
                   type="button"
-                  disabled={busy || generating || (!dirty && !!form.saved)}
+                  disabled={busy || working || (!dirty && !!form.saved)}
                   onClick={() => submit(form, "save")}
                 >
                   Guardar rascunho
                 </button>
                 <button
                   type="button"
-                  disabled={busy || generating}
+                  disabled={busy || working}
                   onClick={() => submit(form, "preview")}
                 >
                   Pré-visualizar
@@ -559,7 +585,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                 <button
                   type="button"
                   className="primary"
-                  disabled={busy || generating || !pending}
+                  disabled={busy || working || !pending}
                   onClick={() => submit(form, "publish")}
                 >
                   Publicar
