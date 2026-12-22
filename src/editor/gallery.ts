@@ -3,7 +3,7 @@ import type { Focus } from "../image";
 import type { Descriptions } from "./descriptions";
 import { fillDescription, withEnglish } from "./descriptions";
 import type { Photo, Slide } from "./model";
-import { cover, sameImage } from "./model";
+import { cover, pinned, sameImage } from "./model";
 
 // The list and the end of a project page each hold one photo. An empty slot
 // follows the first photo in the gallery.
@@ -21,13 +21,29 @@ export function patched<T extends object>(data: T, next: Next<T>): T {
   return { ...data, ...(typeof next === "function" ? next(data) : next) };
 }
 
+/** A slot, or a position in the gallery. One file can appear in several places. */
+export type Place = CropSlot | number;
+
 /**
- * Fill every photo of a file that has no text, or replace the text of one photo
+ * Fill every photo of a file that has no text, or replace the text in one place
  * while it still reads the same.
  */
 export interface DescribeJob {
+  id: string;
   src: string;
-  replace?: { alt: string; altEn: string | undefined; slot?: CropSlot };
+  replace?: { alt: string; altEn: string | undefined; place: Place };
+}
+
+/** Keep each replacement on its photo when gallery positions change. */
+export function relocated(jobs: Array<DescribeJob>, to: (index: number) => number | null) {
+  return jobs.flatMap((job) => {
+    const { replace } = job;
+    if (typeof replace?.place !== "number") {
+      return [job];
+    }
+    const place = to(replace.place);
+    return place === null ? [] : [{ ...job, replace: { ...replace, place } }];
+  });
 }
 
 export interface Upload {
@@ -92,10 +108,6 @@ export function editSlide(data: PhotoSet, index: number, edit: EditPhoto): Parti
   };
 }
 
-export function pinned(photo: Photo): Photo {
-  return { ...photo, meta: { ...photo.meta, pinned: true } };
-}
-
 /** The photo a slot shows: its own, or the first in the gallery. */
 export function slotPhoto(data: PhotoSet, slot: CropSlot): Photo | undefined {
   return data[slot] ?? (data.images.length ? cover(data.images[0]) : undefined);
@@ -110,22 +122,39 @@ export function withFocus(photo: Photo, focus: Focus | undefined): Photo {
   return { ...photo, meta: { ...photo.meta, focus } };
 }
 
-export function photosIn(data: PhotoSet) {
-  return [...data.images.map(cover), data.banner, data.preview].filter((photo) => !!photo);
+function photoAt(data: PhotoSet, place: Place) {
+  if (typeof place !== "number") {
+    return data[place];
+  }
+  const slide = data.images.at(place);
+  return slide && cover(slide);
 }
 
-const unchanged = (photo: Photo, { src, replace }: DescribeJob) =>
-  photo.src === src && photo.alt === replace?.alt && photo.meta?.altEn === replace.altEn;
-const isBlank = (photo: Photo, src: string) => photo.src === src && !photo.alt.trim();
+export function photosIn(data: PhotoSet) {
+  return [...data.images.keys(), "banner" as const, "preview" as const].flatMap((place) => {
+    const photo = photoAt(data, place);
+    return photo ? [{ photo, place }] : [];
+  });
+}
 
 /** A job is over once someone has typed, removed or replaced every photo it was for. */
 export function isWanted(data: PhotoSet, job: DescribeJob) {
-  if (!job.replace) {
-    return photosIn(data).some((photo) => isBlank(photo, job.src));
+  const { replace, src } = job;
+  if (!replace) {
+    return photosIn(data).some(({ photo }) => photo.src === src && !photo.alt.trim());
   }
-  const { slot } = job.replace;
-  const photos = slot ? [data[slot]] : data.images.map(cover);
-  return photos.some((photo) => !!photo && unchanged(photo, job));
+  const photo = photoAt(data, replace.place);
+  return photo?.src === src && photo.alt === replace.alt && photo.meta?.altEn === replace.altEn;
+}
+
+/** Whether a job is about to write the description shown in this place. */
+export function isDescribing(data: PhotoSet, jobs: Array<DescribeJob>, place: Place) {
+  const photo = photoAt(data, place);
+  return jobs.some((job) =>
+    job.replace
+      ? job.replace.place === place && isWanted(data, job)
+      : photo?.src === job.src && !photo.alt.trim(),
+  );
 }
 
 export function applyDescription(
@@ -136,15 +165,15 @@ export function applyDescription(
 ): Partial<PhotoSet> {
   const { replace, src } = job;
   if (replace) {
+    if (!isWanted(data, job)) {
+      return {};
+    }
+    const { place } = replace;
     const edit: EditPhoto = (photo) =>
       locale
         ? { ...photo, alt: result[locale] }
         : withEnglish({ ...photo, alt: result.pt }, result.en);
-    if (replace.slot) {
-      return isWanted(data, job) ? editSlot(data, replace.slot, edit) : {};
-    }
-    const index = data.images.findIndex((slide) => unchanged(cover(slide), job));
-    return index === -1 ? {} : editSlide(data, index, edit);
+    return typeof place === "number" ? editSlide(data, place, edit) : editSlot(data, place, edit);
   }
   const fill: EditPhoto = (photo) => fillDescription(photo, src, result, locale);
   return {

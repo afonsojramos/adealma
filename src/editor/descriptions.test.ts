@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { projectMedia } from "../public-media";
 import { describePhoto, fillDescription, withEnglish } from "./descriptions";
-import { editableValues, editProject, projectData, projectFields } from "./model";
+import { editableValues, editProject, pinned, projectData, projectFields } from "./model";
 
 const src = "/_emdash/api/media/file/casa.webp";
 const blank = { src, alt: "", meta: { storageKey: "casa.webp" } };
@@ -17,7 +17,7 @@ it("keeps English corrections through covers, custom crops and save comparisons"
   expect(image.meta?.storageKey).toBe("casa.webp");
   const saved = projectData(projectFields.parse({ images: [{ image, alt: image.alt }] }));
   const custom = { ...saved, banner: withEnglish(image, "Window overlooking the garden.") };
-  expect(editProject(custom).banner).toEqual(custom.banner);
+  expect(editProject(custom).banner).toEqual(pinned(custom.banner));
   expect(editProject(custom).preview).toBeUndefined();
   expect(editableValues("projects", custom)).not.toEqual(editableValues("projects", saved));
   const en = projectMedia(custom, "en");
