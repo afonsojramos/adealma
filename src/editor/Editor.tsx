@@ -42,7 +42,9 @@ import { IDLE } from "./Photos";
 import { useConfirm } from "./useConfirm";
 
 const ROW =
-  "flex w-full items-center gap-5 rounded-md py-4 text-left outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50";
+  "flex items-center gap-5 rounded-md px-4 py-4 text-left outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50";
+/** The highlight reaches past the text, which stays aligned with the page. */
+const FULL_ROW = ROW + " -mx-4 w-[calc(100%+2rem)]";
 
 type Form =
   | { kind: "projects"; data: ProjectFields }
@@ -459,8 +461,8 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
             </>
           ) : (
             <>
-              <span className="text-lg tracking-[0.14em]">a de alma</span>
-              <nav className="-mr-3 flex items-center">
+              <span className="shrink-0 tracking-[0.14em] sm:text-lg">a de alma</span>
+              <nav className="flex items-center max-sm:-mr-1.5 max-sm:*:px-1.5 sm:-mr-3">
                 <Button
                   variant="ghost"
                   size="sm"
@@ -549,15 +551,17 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                   <li key={key} className="flex items-center gap-2 border-b">
                     <button
                       type="button"
-                      className={ROW}
+                      className={ROW + " -ml-4 min-w-0 flex-1"}
                       disabled={busy}
                       onClick={() => show({ kind: "projects", saved: null, localKey: key, data })}
                     >
                       <span className="flex h-16 w-22 shrink-0 items-center justify-center rounded-md bg-muted">
                         <PencilIcon className="size-4" aria-hidden="true" />
                       </span>
-                      <span className="min-w-0 flex-1 text-lg">{data.title || "Sem nome"}</span>
-                      <Badge variant="outline">Só neste dispositivo</Badge>
+                      <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-5 gap-y-1">
+                        <span className="truncate text-lg">{data.title || "Sem nome"}</span>
+                        <Badge variant="outline">Só neste dispositivo</Badge>
+                      </span>
                     </button>
                     <Button
                       size="icon"
@@ -577,7 +581,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                     <li key={item.id} className="border-b">
                       <button
                         type="button"
-                        className={ROW}
+                        className={FULL_ROW}
                         disabled={busy}
                         onClick={() => open("projects", item)}
                       >
@@ -621,7 +625,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                     <li key={entry.slug} className="border-b">
                       <button
                         type="button"
-                        className={ROW + " min-h-20"}
+                        className={FULL_ROW + " min-h-20"}
                         disabled={busy || !item}
                         onClick={() => item && open(entry.kind, item)}
                       >
