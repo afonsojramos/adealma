@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { entries, failure, publish, read, save, uploadPhoto } from "./api";
+import { entries, failure, fileProblem, publish, read, save, uploadPhoto } from "./api";
 import type { Saved } from "./model";
 
 const saved: Saved = {
@@ -66,24 +66,94 @@ describe("EmDash requests", () => {
     expect(await entries("pages")).toEqual([saved.item]);
     expect(mock).toHaveBeenCalledTimes(2);
   });
-  it("distinguishes cancellation from a hung upload", async () => {
-    const timeout = AbortSignal.timeout(5);
-    const spy = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(timeout);
-    try {
-      vi.stubGlobal(
-        "fetch",
-        (_url: string, { signal }: { signal: AbortSignal }) =>
-          new Promise((_, reject) => {
-            signal.addEventListener("abort", () => reject(signal.reason));
-          }),
-      );
-      await expect(
-        uploadPhoto(new File(["x"], "a.png", { type: "image/png" })).catch(failure),
-      ).resolves.toContain("demasiado");
-      expect(failure(new DOMException("cancel", "AbortError"))).toContain("cancelado");
-    } finally {
-      spy.mockRestore();
-    }
+});
+
+class FakeXhr extends EventTarget {
+  static last: FakeXhr;
+  upload = new EventTarget();
+  status = 0;
+  responseText = "";
+  open = vi.fn();
+  setRequestHeader = vi.fn();
+  send = vi.fn();
+  abort = vi.fn();
+  constructor() {
+    super();
+    FakeXhr.last = this;
+  }
+  progress(loaded: number, total: number) {
+    this.upload.dispatchEvent(
+      Object.assign(new Event("progress"), { lengthComputable: true, loaded, total }),
+    );
+  }
+  finish(status: number, body: object) {
+    this.status = status;
+    this.responseText = JSON.stringify(body);
+    this.dispatchEvent(new Event("load"));
+  }
+}
+describe("Photo uploads", () => {
+  const file = new File(["x"], "a.png", { type: "image/png" });
+  function start(signal = new AbortController().signal) {
+    vi.stubGlobal("XMLHttpRequest", FakeXhr);
+    const onProgress = vi.fn();
+    return { onProgress, pending: uploadPhoto(file, signal, onProgress) };
+  }
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("reports progress and keeps the stored file reference", async () => {
+    const { onProgress, pending } = start();
+    FakeXhr.last.progress(1, 4);
+    FakeXhr.last.finish(200, {
+      data: {
+        item: {
+          id: "a",
+          url: "/_emdash/api/media/file/a.png",
+          storageKey: "a.png",
+          filename: "a.png",
+          mimeType: "image/png",
+        },
+      },
+    });
+    const slide = await pending;
+    expect(onProgress).toHaveBeenCalledWith(0.25);
+    expect(slide.image).toMatchObject({
+      src: "/_emdash/api/media/file/a.png",
+      meta: { storageKey: "a.png" },
+    });
+  });
+  it("lets a slow upload finish but stops one that has stalled", async () => {
+    vi.useFakeTimers();
+    const { pending } = start();
+    const result = pending.catch(failure);
+    vi.advanceTimersByTime(50_000);
+    FakeXhr.last.progress(1, 4);
+    vi.advanceTimersByTime(50_000);
+    expect(FakeXhr.last.abort).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(10_000);
+    expect(FakeXhr.last.abort).toHaveBeenCalledTimes(1);
+    expect(await result).toContain("demasiado");
+  });
+  it("tells cancellation, a refused connection and an expired session apart", async () => {
+    const caller = new AbortController();
+    const cancelled = start(caller.signal).pending.catch(failure);
+    caller.abort();
+    expect(FakeXhr.last.abort).toHaveBeenCalledTimes(1);
+    expect(await cancelled).toContain("cancelado");
+
+    const refused = start().pending.catch(failure);
+    FakeXhr.last.dispatchEvent(new Event("error"));
+    expect(await refused).toContain("ligação");
+
+    const expired = start().pending.catch(failure);
+    FakeXhr.last.finish(401, { error: { code: "UNAUTHORIZED" } });
+    expect(await expired).toContain("sessão");
+  });
+  it("refuses files the site cannot use before sending them", () => {
+    expect(fileProblem(file)).toBe("");
+    expect(fileProblem(new File(["x"], "a.heic", { type: "image/heic" }))).toContain("JPEG");
   });
 });
 

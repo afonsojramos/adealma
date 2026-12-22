@@ -18,18 +18,22 @@ const upload = z.object({
   }),
 });
 
-async function request(path: string, method = "GET", body?: object, form?: FormData) {
+async function request(path: string, method = "GET", body?: object) {
   const response = await fetch("/_emdash/api/" + path, {
     method,
     headers: {
       "X-EmDash-Request": "1",
-      ...(!form && body ? { "Content-Type": "application/json" } : null),
+      ...(body ? { "Content-Type": "application/json" } : null),
     },
-    body: form ?? JSON.stringify(body),
+    body: JSON.stringify(body),
     cache: "no-store",
     redirect: "error",
-    signal: AbortSignal.timeout(form ? 120_000 : 30_000),
+    signal: AbortSignal.timeout(30_000),
   });
+  return unwrap(response);
+}
+
+async function unwrap(response: Response) {
   if (response.status === 413) {
     throw new Error("A fotografia é demasiado grande. Escolha um ficheiro mais pequeno.");
   }
@@ -151,18 +155,68 @@ export async function publish(collection: Collection, current: Saved) {
   }
   await request(entryPath(collection, current.item, "/publish"), "POST", { _rev: current._rev });
 }
-export async function uploadPhoto(file: File) {
+export function fileProblem(file: File) {
   if (!/^image\/(jpeg|png|webp|avif)$/.test(file.type)) {
-    throw new Error("Escolha uma imagem JPEG, PNG, WebP ou AVIF.");
+    return "Escolha uma imagem JPEG, PNG, WebP ou AVIF.";
   }
-  if (file.size > 50 * 1024 * 1024) {
-    throw new Error("Escolha uma fotografia com menos de 50 MB.");
-  }
+  return file.size > 50 * 1024 * 1024 ? "Escolha uma fotografia com menos de 50 MB." : "";
+}
+
+const STALLED = 60_000;
+// fetch cannot report upload progress. Limit the time without progress, not the
+// total, so a large photo on a slow connection can still finish.
+function send(form: FormData, signal: AbortSignal, onProgress: (share: number) => void) {
+  return new Promise<Response>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    let timer: ReturnType<typeof setTimeout>;
+    function settle(result: () => void) {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", cancel);
+      result();
+    }
+    function stop(reason: unknown) {
+      settle(() => reject(reason));
+      xhr.abort();
+    }
+    function cancel() {
+      stop(signal.reason);
+    }
+    function wait() {
+      clearTimeout(timer);
+      timer = setTimeout(() => stop(new DOMException("stalled", "TimeoutError")), STALLED);
+    }
+    if (signal.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    signal.addEventListener("abort", cancel);
+    xhr.upload.addEventListener("progress", (event) => {
+      wait();
+      if (event.lengthComputable) {
+        onProgress(event.loaded / event.total);
+      }
+    });
+    xhr.addEventListener("load", () =>
+      settle(() => resolve(new Response(xhr.responseText || null, { status: xhr.status }))),
+    );
+    xhr.addEventListener("error", () => settle(() => reject(new TypeError("network"))));
+    xhr.open("POST", "/_emdash/api/media");
+    xhr.setRequestHeader("X-EmDash-Request", "1");
+    wait();
+    xhr.send(form);
+  });
+}
+
+export async function uploadPhoto(
+  file: File,
+  signal: AbortSignal,
+  onProgress: (share: number) => void,
+) {
   const form = new FormData();
   form.set("file", file);
   const {
     item: { url, alt, storageKey, ...rest },
-  } = upload.parse(await request("media", "POST", undefined, form));
+  } = upload.parse(await unwrap(await send(form, signal, onProgress)));
   return {
     image: { ...rest, provider: "local", src: url, alt: alt ?? "", meta: { storageKey } },
     alt: alt ?? "",

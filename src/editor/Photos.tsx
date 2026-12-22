@@ -1,294 +1,585 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import type { Locale } from "../i18n/ui";
-import { uploadPhoto, failure } from "./api";
+import { failure, fileProblem, uploadPhoto } from "./api";
+import { describePhoto } from "./descriptions";
 import type { Descriptions } from "./descriptions";
-import { describePhoto, fillDescription, withEnglish } from "./descriptions";
-import type { Slide, Photo, ProjectFields } from "./model";
+import {
+  applyDescription,
+  editSlide,
+  isWanted,
+  move,
+  movedIndex,
+  photoKeys,
+  photosIn,
+} from "./gallery";
+import type { Change, CropSlot, DescribeJob, PhotoSet } from "./gallery";
+import type { Photo, Slide } from "./model";
 import { cover } from "./model";
+import PhotoPanel, { Crop } from "./PhotoPanel";
+
+/** Work that saving would leave behind. */
+export interface Activity {
+  uploading: boolean;
+  failed: boolean;
+  generating: boolean;
+}
+export const IDLE: Activity = { uploading: false, failed: false, generating: false };
+
+interface Upload {
+  id: string;
+  file: File;
+  slot?: CropSlot;
+  error?: string;
+  /** A file the site can never accept, so sending it again would not help. */
+  refused?: boolean;
+}
+type Undo =
+  | { kind: "slide"; slide: Slide; index: number }
+  | { kind: "slot"; slot: CropSlot; photo: Photo | null | undefined };
 
 interface Props {
-  images: Array<Slide>;
-  onChange: (images: Array<Slide>) => void;
-  onBusy: (value: boolean) => void;
-  onGenerating: (active: boolean) => void;
+  data: PhotoSet;
+  change: Change<PhotoSet>;
+  onActivity: (activity: Activity) => void;
+  disabled: boolean;
+  /** Only projects have a list photo, a final photo and shared translations. */
+  project?: boolean;
   locale?: Locale;
-  project?: ProjectFields;
-  onProject?: (data: ProjectFields) => void;
-}
-export function move<T>(rows: Array<T>, index: number, to: number) {
-  const next = rows.slice();
-  const [row] = next.splice(index, 1);
-  next.splice(to, 0, row);
-  return next;
 }
 
-export default function Photos({
-  images,
-  onChange,
-  onBusy,
-  onGenerating,
-  project,
-  onProject,
-  locale,
-}: Props) {
-  const [progress, setProgress] = useState("");
-  const [error, setError] = useState("");
-  const [queue, setQueue] = useState<Array<string>>([]);
-  const missing = [...images.map(cover), project?.banner, project?.preview].flatMap((photo) =>
-    photo && !photo.alt.trim() ? [photo.src] : [],
+const ACCEPT = "image/jpeg,image/png,image/webp,image/avif";
+const SLOT_NAMES = { preview: "Lista de projetos", banner: "Final da página" };
+const hasFiles = (e: { dataTransfer: DataTransfer | null }) =>
+  !!e.dataTransfer?.types.includes("Files");
+
+function FilePicker({
+  label,
+  slot,
+  onFiles,
+}: {
+  label: string;
+  slot?: CropSlot;
+  onFiles: (files: Array<File>, slot?: CropSlot) => void;
+}) {
+  return (
+    <label className="upload">
+      {label}
+      <input
+        type="file"
+        accept={ACCEPT}
+        multiple={!slot}
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          e.target.value = "";
+          onFiles(files, slot);
+        }}
+      />
+    </label>
   );
-  const current = queue.find((src) => missing.includes(src));
-  const generating = !!current;
-  useEffect(() => {
-    onGenerating(generating);
-    return () => onGenerating(false);
-  }, [generating, onGenerating]);
+}
 
-  const apply = useEffectEvent((src: string, result: Descriptions) => {
-    const next = images.map((slide) => {
-      const photo = cover(slide);
-      const image = fillDescription(photo, src, result, locale);
-      return image === photo ? slide : { ...slide, image, alt: image.alt };
-    });
-    if (project && onProject) {
-      onProject({
-        ...project,
-        images: next,
-        banner: project.banner && fillDescription(project.banner, src, result),
-        preview: project.preview && fillDescription(project.preview, src, result),
-      });
-    } else {
-      onChange(next);
-    }
-  });
-  // Process one image at a time without locking the rest of the form.
+function Chooser({
+  slot,
+  images,
+  current,
+  choose,
+  onFiles,
+  close,
+}: {
+  slot: CropSlot;
+  images: Array<Slide>;
+  current: Photo | null | undefined;
+  choose: (photo: Photo | undefined) => void;
+  onFiles: (files: Array<File>, slot?: CropSlot) => void;
+  close: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    if (!current) {
+    ref.current?.showModal();
+  }, []);
+  const chosen = current ? images.findIndex(({ image }) => image.src === current.src) : 0;
+  const keys = photoKeys(images);
+  return (
+    <dialog ref={ref} className="chooser" aria-labelledby="chooser-title" onClose={close}>
+      <h3 id="chooser-title">Escolher fotografia: {SLOT_NAMES[slot]}</h3>
+      <div className={"choices " + slot}>
+        {images.map((slide, i) => (
+          <button
+            type="button"
+            key={keys[i]}
+            aria-pressed={i === chosen}
+            onClick={() => choose(i ? cover(slide) : undefined)}
+          >
+            <Crop photo={cover(slide)} slot={slot} />
+            {i ? "Fotografia " + (i + 1) : "Sempre a primeira"}
+          </button>
+        ))}
+      </div>
+      <div className="tools">
+        <FilePicker
+          label="+ Enviar outra fotografia"
+          slot={slot}
+          onFiles={(files) => {
+            onFiles(files, slot);
+            close();
+          }}
+        />
+        <button type="button" onClick={close}>
+          Cancelar
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
+export default function Photos({ data, change, onActivity, disabled, project, locale }: Props) {
+  const { images } = data;
+  const [uploads, setUploads] = useState<Array<Upload>>([]);
+  const [progress, setProgress] = useState(0);
+  const [jobs, setJobs] = useState<Array<DescribeJob>>([]);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [undo, setUndo] = useState<Array<Undo>>([]);
+  const [selected, setSelected] = useState(0);
+  const [editing, setEditing] = useState<CropSlot | null>(null);
+  const [choosing, setChoosing] = useState<CropSlot | null>(null);
+  const [dragged, setDragged] = useState<number | null>(null);
+  const [over, setOver] = useState<number | null>(null);
+  const [dropping, setDropping] = useState(false);
+  const gallery = useRef<HTMLUListElement>(null);
+  const undoButton = useRef<HTMLButtonElement>(null);
+
+  const sending = uploads.find((upload) => !upload.error);
+  const job = jobs.find((row) => isWanted(data, row));
+  const uploading = !!sending;
+  const failed = uploads.some((upload) => upload.error);
+  const generating = !!job;
+  useEffect(() => {
+    onActivity({ uploading, failed, generating });
+    return () => onActivity(IDLE);
+  }, [uploading, failed, generating, onActivity]);
+
+  const finishUpload = useEffectEvent(({ id, slot }: Upload, slide: Slide) => {
+    if (slot) {
+      setUndo((rows) => [...rows, { kind: "slot", slot, photo: data[slot] }]);
+      change({ [slot]: cover(slide) });
+    } else {
+      change((latest) => ({ images: [...latest.images, slide] }));
+    }
+    setUploads((rows) => rows.filter((row) => row.id !== id));
+    setJobs((rows) => [...rows, { src: slide.image.src }]);
+  });
+  // Send one file at a time to keep the chosen order and bound memory for
+  // full-resolution phone photos. A failed file waits without holding the rest.
+  useEffect(() => {
+    if (!sending) {
       return;
     }
     const controller = new AbortController();
     const { signal } = controller;
-    async function generate(src: string) {
+    async function send(upload: Upload) {
+      setProgress(0);
       try {
-        const result = await describePhoto(src, signal);
+        const slide = await uploadPhoto(upload.file, signal, setProgress);
         if (!signal.aborted) {
-          apply(src, result);
+          finishUpload(upload, slide);
         }
-      } catch {
-        // Keep the uploaded file and offer one retry for all remaining blanks.
-      } finally {
+      } catch (error_) {
         if (!signal.aborted) {
-          setQueue((rows) => rows.filter((row) => row !== src));
+          setUploads((rows) =>
+            rows.map((row) => (row.id === upload.id ? { ...row, error: failure(error_) } : row)),
+          );
         }
       }
     }
-    void generate(current);
+    void send(sending);
     return () => controller.abort();
-  }, [current]);
+  }, [sending]);
 
-  async function add(files: Array<File>, slot?: "banner" | "preview") {
-    if (!files.length) {
+  const finishJob = useEffectEvent((done: DescribeJob, result: Descriptions) => {
+    change((latest) => applyDescription(latest, done, result, locale));
+  });
+  // Describe one image at a time without locking the rest of the form.
+  useEffect(() => {
+    if (!job) {
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function generate(current: DescribeJob) {
+      try {
+        const result = await describePhoto(current.src, signal);
+        if (!signal.aborted) {
+          finishJob(current, result);
+        }
+      } catch {
+        // Blank photos keep a prompt of their own below.
+        if (!signal.aborted && current.was) {
+          setError("Não foi possível gerar a descrição. A anterior foi mantida.");
+        }
+      } finally {
+        if (!signal.aborted) {
+          setJobs((rows) => rows.filter((row) => row !== current));
+        }
+      }
+    }
+    void generate(job);
+    return () => controller.abort();
+  }, [job]);
+
+  // A file dropped beside the gallery would otherwise replace the editor.
+  useEffect(() => {
+    function ignore(e: DragEvent) {
+      if (hasFiles(e)) {
+        e.preventDefault();
+      }
+    }
+    window.addEventListener("dragover", ignore);
+    window.addEventListener("drop", ignore);
+    return () => {
+      window.removeEventListener("dragover", ignore);
+      window.removeEventListener("drop", ignore);
+    };
+  }, []);
+
+  function add(files: Array<File>, slot?: CropSlot) {
+    setError("");
+    setUploads((rows) => [
+      ...rows,
+      ...files.map((file) => {
+        const problem = fileProblem(file);
+        const row = { id: crypto.randomUUID(), file, slot };
+        return problem ? { ...row, error: problem, refused: true } : row;
+      }),
+    ]);
+  }
+  function retry(id?: string) {
+    setUploads((rows) =>
+      rows.map((row) =>
+        !row.refused && (!id || row.id === id) ? { ...row, error: undefined } : row,
+      ),
+    );
+  }
+  function reorder(from: number, to: number) {
+    change((latest) => ({ images: move(latest.images, from, to) }));
+    setSelected((index) => movedIndex(index, from, to));
+    setNotice("Fotografia na posição " + (to + 1) + " de " + images.length + ".");
+  }
+  function remove(index: number) {
+    setUndo((rows) => [...rows, { kind: "slide", slide: images[index], index }]);
+    change((latest) => ({ images: latest.images.toSpliced(index, 1) }));
+    setSelected(Math.max(0, Math.min(index, images.length - 2)));
+    setNotice("");
+    // Keep a second press from removing the next photo.
+    requestAnimationFrame(() => undoButton.current?.focus());
+  }
+  function choose(slot: CropSlot, photo: Photo | undefined) {
+    setUndo((rows) => [...rows, { kind: "slot", slot, photo: data[slot] }]);
+    change({ [slot]: photo });
+    setChoosing(null);
+  }
+  function restore(last: Undo) {
+    setUndo((rows) => rows.slice(0, -1));
+    if (last.kind === "slot") {
+      change({ [last.slot]: last.photo });
+      return;
+    }
+    const index = Math.min(last.index, images.length);
+    change((latest) => ({ images: latest.images.toSpliced(index, 0, last.slide) }));
+    setSelected(index);
+    requestAnimationFrame(() =>
+      gallery.current?.querySelectorAll<HTMLButtonElement>("button.pick")[index]?.focus(),
+    );
+  }
+  function edit(photo: Photo, apply: (from: PhotoSet) => Partial<PhotoSet>) {
+    change(apply);
+    // Typing cancels a description on its way, unless another photo of the same
+    // file still needs it. Clearing the text later must not bring the job back.
+    const next = { ...data, ...apply(data) };
+    setJobs((rows) => rows.filter((row) => row.src !== photo.src || isWanted(next, row)));
+  }
+  function generate(photo: Photo) {
+    const replacing = photo.alt.trim() || photo.meta?.altEn?.trim();
+    if (replacing && !window.confirm("Substituir a descrição atual por uma nova?")) {
       return;
     }
     setError("");
-    onBusy(true);
-    const added: Array<Slide> = [];
-    try {
-      // Keep selection order and bound memory for full-resolution phone images.
-      for (const file of files) {
-        setProgress("A enviar " + (added.length + 1) + " de " + files.length + "…");
-        const slide = await uploadPhoto(file);
-        added.push(slide);
-      }
-    } catch (error_) {
-      setError(failure(error_));
-    } finally {
-      if (added.length) {
-        setQueue(added.flatMap((slide) => (slide.alt.trim() ? [] : [slide.image.src])));
-        if (slot && project && onProject) {
-          onProject({ ...project, [slot]: cover(added[0]) });
-        } else {
-          onChange([...images, ...added]);
-        }
-      }
-      setProgress("");
-      onBusy(false);
+    setJobs((rows) => [
+      ...rows,
+      { src: photo.src, was: { alt: photo.alt, altEn: photo.meta?.altEn } },
+    ]);
+  }
+  const describing = (photo: Photo) =>
+    jobs.some((row) => row.src === photo.src && isWanted({ images: [], banner: photo }, row));
+  function caption(photo: Photo) {
+    if (photo.alt.trim()) {
+      return photo.alt;
     }
+    return describing(photo) ? "A gerar descrição…" : <em>Falta a descrição</em>;
   }
-  function picker(label: string, slot?: "banner" | "preview") {
+  function uploadState(upload: Upload) {
+    const share = upload === sending ? Math.round(progress * 100) : 0;
     return (
-      <label className="upload">
-        {label}
-        <input
-          type="file"
-          disabled={!!current}
-          accept="image/jpeg,image/png,image/webp,image/avif"
-          multiple={!slot}
-          onChange={(e) => {
-            const files = Array.from(e.target.files ?? []);
-            e.target.value = "";
-            void add(files, slot);
-          }}
-        />
-      </label>
-    );
-  }
-  function description(photo: Photo, label: string, update: (next: Photo) => void) {
-    return (
-      <>
-        <label>
-          {label}
-          <input
-            lang={locale === "en" ? "en" : "pt-PT"}
-            value={photo.alt}
-            placeholder={
-              queue.includes(photo.src) ? "A gerar descrição…" : "Escreva uma descrição…"
-            }
-            onChange={(e) => {
-              // A separate crop can still be waiting for this same file.
-              if (!photo.alt.trim() && missing.filter((path) => path === photo.src).length === 1) {
-                setQueue((rows) => rows.filter((src) => src !== photo.src));
-              }
-              update({ ...photo, alt: e.target.value });
-            }}
-          />
-        </label>
-        {project && (photo.alt.trim() || photo.meta?.altEn !== undefined) && (
-          <details className="translation">
-            <summary>Descrição em inglês</summary>
-            <input
-              lang="en"
-              aria-label={label + " em inglês"}
-              value={photo.meta?.altEn ?? ""}
-              placeholder="Usar a mesma descrição…"
-              onChange={(e) => update(withEnglish(photo, e.target.value))}
-            />
-          </details>
+      <div className="state">
+        {upload.error ? (
+          <>
+            <strong>{upload.refused ? "Ficheiro não aceite" : "O envio falhou"}</strong>
+            <span role="alert">{upload.error}</span>
+          </>
+        ) : (
+          <>
+            <span>
+              {upload !== sending ? "Em espera…" : share < 100 ? "A enviar…" : "A guardar…"}
+            </span>
+            <progress max={100} value={share} aria-label={"Envio de " + upload.file.name} />
+          </>
         )}
-      </>
-    );
-  }
-  function crop(slot: "banner" | "preview", title: string) {
-    if (!project || !onProject) {
-      return null;
-    }
-    const custom: Photo | undefined = project[slot] ?? undefined;
-    const photo = custom ?? images[0]?.image;
-    const selected = images.findIndex((s) => s.image.src === custom?.src);
-    return (
-      <div className="crop">
-        {photo && <img className={slot} src={photo.src} alt="" />}
-        <div>
-          <label>
-            {title}
-            <select
-              value={custom ? String(selected) : "auto"}
-              onChange={(e) => {
-                const value = e.target.value;
-                onProject({
-                  ...project,
-                  [slot]: value === "auto" ? undefined : cover(images[Number(value)]),
-                });
-              }}
-            >
-              <option value="auto">Usar a capa</option>
-              {custom && selected === -1 && (
-                <option value="-1" disabled>
-                  Fotografia personalizada
-                </option>
-              )}
-              {images.map((slide, i) => (
-                <option key={slide.image.src + "-" + i} value={i}>
-                  Fotografia {i + 1}
-                </option>
-              ))}
-            </select>
-          </label>
-          {custom &&
-            description(custom, "Descrição da imagem", (image) =>
-              onProject({ ...project, [slot]: image }),
-            )}
-          {picker("Escolher outro ficheiro", slot)}
+        <span className="file">{upload.file.name}</span>
+        <div className="tools">
+          {upload.error && !upload.refused && (
+            <button type="button" onClick={() => retry(upload.id)}>
+              Tentar novamente
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label={(upload.error ? "Ignorar " : "Cancelar ") + upload.file.name}
+            onClick={() => setUploads((rows) => rows.filter((row) => row.id !== upload.id))}
+          >
+            {upload.error ? "Ignorar" : "Cancelar"}
+          </button>
         </div>
       </div>
     );
   }
+
+  const keys = photoKeys(images);
+  const index = Math.min(selected, images.length - 1);
+  const open = images.length ? cover(images[index]) : undefined;
+  const missing = photosIn(data).filter((photo) => !photo.alt.trim() && !describing(photo));
+  const retryable = uploads.filter((upload) => upload.error && !upload.refused);
+  const last = undo.at(-1);
+  const slotPhoto = (slot: CropSlot) => data[slot] ?? cover(images[0]);
   return (
-    <section>
-      <h2>Fotografias</h2>
-      <p>
-        {project
-          ? "A primeira fotografia serve de capa. O site adapta os recortes à lista e ao final da página."
-          : "As fotografias aparecem entre o primeiro e o segundo parágrafo."}
-      </p>
-      <p>
-        As novas fotografias recebem uma descrição automática. Pode corrigi-la antes de publicar.
-      </p>
-      <div className="gallery">
-        {images.map((slide, i) => (
-          <div className="slide" key={slide.image.src + "-" + i}>
-            <div className="thumb">
-              <img src={slide.image.src} alt={slide.alt} />
-              <span>{project && i === 0 ? "Capa" : i + 1}</span>
-            </div>
-            <div className="photo-info">
-              {description(cover(slide), "Descrição da fotografia " + (i + 1), (image) =>
-                onChange(images.with(i, { ...slide, image, alt: image.alt })),
-              )}
-              <div className="tools">
-                <button
-                  type="button"
-                  disabled={!i}
-                  aria-label={"Mover fotografia " + (i + 1) + " para cima"}
-                  onClick={() => onChange(move(images, i, i - 1))}
-                >
-                  ↑
-                </button>
-                <button
-                  type="button"
-                  disabled={i === images.length - 1}
-                  aria-label={"Mover fotografia " + (i + 1) + " para baixo"}
-                  onClick={() => onChange(move(images, i, i + 1))}
-                >
-                  ↓
-                </button>
-                {project && i > 0 && (
-                  <button type="button" onClick={() => onChange(move(images, i, 0))}>
-                    Usar como capa
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="remove"
-                  onClick={() => onChange(images.filter((_, idx) => idx !== i))}
-                >
-                  Retirar
-                </button>
-              </div>
-            </div>
-          </div>
-        ))}
+    <section
+      className={dropping ? "photos dropping" : "photos"}
+      onDragOver={(e) => {
+        if (hasFiles(e) && !disabled) {
+          e.preventDefault();
+          setDropping(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(document.elementFromPoint(e.clientX, e.clientY))) {
+          setDropping(false);
+        }
+      }}
+      onDrop={(e) => {
+        setDropping(false);
+        if (hasFiles(e) && !disabled) {
+          e.preventDefault();
+          add(Array.from(e.dataTransfer.files));
+        }
+      }}
+    >
+      <div className="bar">
+        <div>
+          <h2>Fotografias</h2>
+          <p>
+            {project ? "" : "Aparecem entre o primeiro e o segundo parágrafo. "}
+            Escolha uma para a editar
+            <span className="drag-hint"> ou arraste-a para mudar a ordem</span>. As novas recebem
+            uma descrição automática.
+          </p>
+        </div>
+        <FilePicker label="+ Adicionar fotografias" onFiles={add} />
       </div>
-      {picker("+ Adicionar fotografias")}
-      <span role="status">{progress || (current ? "A gerar descrições…" : "")}</span>
-      {!current && missing.length > 0 && (
+      <ul className="gallery" ref={gallery}>
+        {images.map((slide, i) => (
+          <li
+            key={keys[i]}
+            draggable={!disabled}
+            className={[
+              i === index ? "on" : "",
+              i === dragged ? "dragged" : "",
+              dragged !== null && i === over && i !== dragged
+                ? i < dragged
+                  ? "before"
+                  : "after"
+                : "",
+            ].join(" ")}
+            onDragStart={(e) => {
+              e.dataTransfer.effectAllowed = "move";
+              // Firefox starts a drag only once it carries data.
+              e.dataTransfer.setData("text/plain", "");
+              setDragged(i);
+            }}
+            onDragOver={(e) => {
+              if (dragged !== null) {
+                e.preventDefault();
+                setOver(i);
+              }
+            }}
+            onDrop={(e) => {
+              if (dragged !== null) {
+                e.preventDefault();
+                if (i !== dragged) {
+                  reorder(dragged, i);
+                }
+              }
+            }}
+            onDragEnd={() => {
+              setDragged(null);
+              setOver(null);
+            }}
+          >
+            <button
+              type="button"
+              className="pick"
+              aria-pressed={i === index}
+              onClick={() => setSelected(i)}
+            >
+              <Crop photo={cover(slide)} slot="carousel" />
+              <span className="number">{i + 1}</span>
+              <span className="caption">{caption(cover(slide))}</span>
+            </button>
+            <span className="grip" aria-hidden="true">
+              ⠿
+            </span>
+          </li>
+        ))}
+        {uploads
+          .filter((upload) => !upload.slot)
+          .map((upload) => (
+            <li key={upload.id}>{uploadState(upload)}</li>
+          ))}
+        <li className="drop" aria-hidden="true">
+          Largue fotografias aqui
+        </li>
+      </ul>
+      {retryable.length > 1 && (
+        <div className="tools">
+          <button type="button" onClick={() => retry()}>
+            Tentar enviar todas novamente
+          </button>
+        </div>
+      )}
+      <span className="notice" role="status">
+        {notice}
+      </span>
+      {open && (
+        <PhotoPanel
+          photo={open}
+          slot="carousel"
+          title={"Fotografia " + (index + 1)}
+          locale={locale}
+          generating={describing(open)}
+          update={(photo) => edit(photo, (latest) => editSlide(latest, index, photo))}
+          onGenerate={() => generate(open)}
+        >
+          <button
+            type="button"
+            disabled={!index}
+            aria-label={"Mover fotografia " + (index + 1) + " para trás"}
+            onClick={() => reorder(index, index - 1)}
+          >
+            ← Mover
+          </button>
+          <button
+            type="button"
+            disabled={index === images.length - 1}
+            aria-label={"Mover fotografia " + (index + 1) + " para a frente"}
+            onClick={() => reorder(index, index + 1)}
+          >
+            Mover →
+          </button>
+          <button type="button" className="remove" onClick={() => remove(index)}>
+            Retirar
+          </button>
+        </PhotoPanel>
+      )}
+      {missing.length > 0 && (
         <div className="tools" role="status">
           <span>Faltam descrições. Pode escrevê-las ou gerá-las aqui.</span>
-          <button type="button" onClick={() => setQueue(missing)}>
+          <button
+            type="button"
+            onClick={() =>
+              setJobs((rows) => [
+                ...rows,
+                ...Array.from(new Set(missing.map(({ src }) => src)), (src) => ({ src })),
+              ])
+            }
+          >
             Gerar descrições em falta
           </button>
         </div>
       )}
       {error && <p role="alert">{error}</p>}
       {project && images.length > 0 && (
-        <details open={!!project.banner || !!project.preview}>
-          <summary>Personalizar os recortes</summary>
-          <div className="crops">
-            {crop("preview", "Na lista de projetos")}
-            {crop("banner", "No final da página")}
+        <div className="places">
+          <h3>Onde aparecem</h3>
+          <div className="slots">
+            {(["preview", "banner"] as const).map((slot) => {
+              const sent = uploads.find((upload) => upload.slot === slot);
+              return (
+                <div key={slot} className={slot}>
+                  {sent ? uploadState(sent) : <Crop photo={slotPhoto(slot)} slot={slot} />}
+                  <strong>{SLOT_NAMES[slot]}</strong>
+                  <span className="caption">
+                    {data[slot] ? caption(data[slot]) : "Segue a primeira fotografia"}
+                  </span>
+                  <div className="tools">
+                    <button
+                      type="button"
+                      disabled={!!sent}
+                      aria-label={"Trocar a fotografia: " + SLOT_NAMES[slot]}
+                      onClick={() => setChoosing(slot)}
+                    >
+                      Trocar
+                    </button>
+                    <button
+                      type="button"
+                      aria-expanded={editing === slot}
+                      aria-label={"Editar a fotografia: " + SLOT_NAMES[slot]}
+                      onClick={() => setEditing(editing === slot ? null : slot)}
+                    >
+                      {editing === slot ? "Fechar" : "Editar"}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
-        </details>
+          {editing && (
+            <PhotoPanel
+              photo={slotPhoto(editing)}
+              slot={editing}
+              title={SLOT_NAMES[editing]}
+              generating={describing(slotPhoto(editing))}
+              update={(photo) => edit(photo, () => ({ [editing]: photo }))}
+              onGenerate={() => generate(slotPhoto(editing))}
+            />
+          )}
+        </div>
+      )}
+      {last && (
+        <div className="undo" role="status">
+          <span>{last.kind === "slide" ? "Fotografia retirada" : "Fotografia trocada"}</span>
+          <button type="button" ref={undoButton} onClick={() => restore(last)}>
+            Anular
+          </button>
+        </div>
+      )}
+      {choosing && images.length > 0 && (
+        <Chooser
+          slot={choosing}
+          images={images}
+          current={data[choosing]}
+          choose={(photo) => choose(choosing, photo)}
+          onFiles={add}
+          close={() => setChoosing(null)}
+        />
       )}
     </section>
   );
