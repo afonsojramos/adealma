@@ -8,6 +8,7 @@ import projectsPt from "./data/copy/projects.pt.json";
 import copyPt from "./data/copy/pt.json";
 import projectsData from "./data/projects.json";
 import type { Locale } from "./i18n/ui";
+import type { Focus } from "./image";
 import { publicGallery, projectMedia } from "./public-media";
 
 /**
@@ -19,6 +20,7 @@ export interface Media {
   alt?: string;
   width?: number;
   height?: number;
+  meta?: { focus?: Focus } | null;
 }
 
 export interface ProjectImage {

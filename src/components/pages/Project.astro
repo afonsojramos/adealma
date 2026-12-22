@@ -5,7 +5,7 @@ import type { Project } from "../../content";
 import { localePath } from "../../i18n/routes";
 import { t } from "../../i18n/ui";
 import type { Locale } from "../../i18n/ui";
-import { SLOTS, slotImage } from "../../image";
+import { SLOTS, objectPosition, slotImage } from "../../image";
 import MainLayout from "../../layouts/MainLayout.astro";
 import Carousel from "../Carousel.astro";
 import Footer from "../Footer.astro";
@@ -40,11 +40,14 @@ const nextProject = projects[index + 1]?.slug ?? "";
     </p>
     <div class="mt-24 px-5">
       <img
-        src={slotImage(project.banner.src, "banner", Astro.url)}
+        src={slotImage(project.banner.src, "banner", Astro.url, project.banner.meta?.focus)}
         alt={project.banner.alt ?? project.title}
         width={SLOTS.banner.width}
         height={SLOTS.banner.height}
-        style={{ aspectRatio: `${SLOTS.banner.width} / ${SLOTS.banner.height}` }}
+        style={{
+          aspectRatio: `${SLOTS.banner.width} / ${SLOTS.banner.height}`,
+          objectPosition: objectPosition(project.banner.meta?.focus),
+        }}
         class="w-full object-cover"
       />
     </div>
