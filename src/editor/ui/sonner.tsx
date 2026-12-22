@@ -18,6 +18,7 @@ function Toaster(props: ToasterProps) {
         classNames: {
           toast:
             "!rounded-lg !border-primary !bg-primary !font-sans !text-sm !text-primary-foreground",
+          description: "!text-primary-foreground/75",
           actionButton: "!h-8 !bg-primary-foreground !px-3 !text-sm !text-primary",
         },
       }}
