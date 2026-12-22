@@ -1,13 +1,20 @@
 ---
+import { getCopy } from "../content";
 import { localePath } from "../i18n/routes";
 import type { Locale } from "../i18n/ui";
 
 interface Props {
   locale: Locale;
-  about?: boolean;
+  /** The page being shown, which needs no link to itself. */
+  current?: "projects" | "about";
 }
 
-const { locale, about = false } = Astro.props;
+const { locale, current } = Astro.props;
+const copy = await getCopy(Astro.locals, locale);
+const links = [
+  { page: "projects", href: "/projects", title: copy.projects_title },
+  { page: "about", href: "/about", title: copy.about_title },
+].filter(({ page }) => page !== current);
 ---
 
 <footer class="bg-primary-100 p-10 text-xs sm:text-sm md:pt-20 md:text-lg">
@@ -24,11 +31,16 @@ const { locale, about = false } = Astro.props;
     <a href={localePath(locale)} class="hidden md:inline-flex">
       adealma.pt
     </a>
-    <a
-      href={localePath(locale, about ? "/projects" : "/about")}
-      class="inline-flex pr-8 pl-0 font-bold md:pl-32 lg:pl-64"
-    >
-      {about ? "projects" : "about"}
-    </a>
+    {links.map(({ href, title }) => (
+      <a
+        href={localePath(locale, href)}
+        class:list={[
+          "inline-flex pr-8 font-bold",
+          links.length > 1 ? "md:pr-0 md:pl-24 lg:pl-32 xl:pl-64" : "md:pl-32 lg:pl-64",
+        ]}
+      >
+        {title}
+      </a>
+    ))}
   </div>
 </footer>
