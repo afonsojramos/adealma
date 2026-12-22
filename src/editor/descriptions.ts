@@ -2,7 +2,7 @@ import { z } from "astro/zod";
 
 import type { Locale } from "../i18n/ui";
 import type { PhotoSet } from "./gallery";
-import type { Photo } from "./model";
+import type { Photo, Slide } from "./model";
 import { cover } from "./model";
 
 const sentence = z
@@ -56,6 +56,11 @@ function lacksAlt(photo: Photo, title: string) {
 /** Only projects keep both languages on one photo. */
 const lacksEnglish = (photo: Photo, locale?: Locale) => !locale && !photo.meta?.altEn?.trim();
 
+/** Whether a title still stands in for a description that could not be written. */
+export function hasPlaceholder({ images, banner, preview }: PhotoSet) {
+  return [...images.map(cover), banner, preview].some((photo) => photo?.meta?.altFallback);
+}
+
 const DEADLINE = 20_000;
 const AT_ONCE = 3;
 /**
@@ -68,13 +73,19 @@ export async function withDescriptions<T extends PhotoSet>(
   title: string,
   locale?: Locale,
 ): Promise<T> {
-  const photos = [...data.images.map(cover), data.banner, data.preview];
+  // EmDash keeps a gallery description on both the row and its image. Use
+  // whichever one somebody wrote before asking the model.
+  function written(slide: Slide): Photo {
+    const photo = cover(slide);
+    return lacksAlt(photo, title) && !lacksAlt(slide.image, title) ? slide.image : photo;
+  }
+  const photos = [...data.images.map(written), data.banner, data.preview];
   const waiting = new Set(
     photos.flatMap((photo) =>
       photo && (lacksAlt(photo, title) || lacksEnglish(photo, locale)) ? [photo.src] : [],
     ),
   );
-  if (!waiting.size) {
+  if (!waiting.size && data.images.every((slide) => written(slide).alt === slide.alt)) {
     return data;
   }
   const results = new Map<string, Descriptions>();
@@ -119,7 +130,7 @@ export async function withDescriptions<T extends PhotoSet>(
   return {
     ...data,
     images: data.images.map((slide) => {
-      const image = fill(cover(slide));
+      const image = fill(written(slide));
       return { ...slide, image, alt: image.alt };
     }),
     ...(data.banner && { banner: fill(data.banner) }),

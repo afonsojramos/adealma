@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { projectMedia } from "../public-media";
-import { describe, describePhoto, withDescriptions } from "./descriptions";
+import { describe, describePhoto, hasPlaceholder, withDescriptions } from "./descriptions";
 
 const src = "/_emdash/api/media/file/casa.webp";
 const result = { pt: "Janela aberta.", en: "Open window." };
@@ -57,6 +57,30 @@ it("never replaces a description that someone wrote, in either language", async 
   expect(next.banner).toMatchObject({ alt: result.pt, meta: { altEn: "Written by hand" } });
 });
 
+const written = (id: string) => ({
+  src: file(id),
+  alt: "Escrita",
+  meta: { altEn: "Written" },
+});
+it("finds a written description on either the row or its image", async () => {
+  const fetcher = vi.fn(() => Promise.resolve(Response.json(result)));
+  vi.stubGlobal("fetch", fetcher);
+  const next = await withDescriptions(
+    {
+      images: [
+        { image: written("w1"), alt: "Casa" },
+        { image: written("w2"), alt: "" },
+      ],
+    },
+    "Casa",
+  );
+  expect(next.images.map((row) => [row.alt, row.image.alt, row.image.meta?.altEn])).toEqual([
+    ["Escrita", "Escrita", "Written"],
+    ["Escrita", "Escrita", "Written"],
+  ]);
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
 it("starts nothing new once the save has stopped waiting", async () => {
   vi.useFakeTimers();
   try {
@@ -89,9 +113,11 @@ it("never blocks saving on the model, and tries again on the next save", async (
   vi.stubGlobal("fetch", fetcher);
   const first = await withDescriptions({ images: [slide("f1")] }, "Casa");
   expect(first.images[0]).toMatchObject({ alt: "Casa", image: { meta: { altFallback: true } } });
+  expect(hasPlaceholder(first)).toBe(true);
   vi.stubGlobal("fetch", () => Promise.resolve(Response.json(result)));
   const second = await withDescriptions(first, "Casa com outro nome");
   expect(second.images[0].alt).toBe(result.pt);
+  expect(hasPlaceholder(second)).toBe(false);
   expect(second.images[0].image).not.toHaveProperty("meta.altFallback", true);
 });
 
