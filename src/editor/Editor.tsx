@@ -13,7 +13,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/editor/ui/toggle-group";
 import type { Locale } from "../i18n/ui";
 import { entries, failure, logout, previewUrl, publish, read, save } from "./api";
 import { Crop } from "./Crop";
-import { withDescriptions } from "./descriptions";
+import { hasPlaceholder, withDescriptions } from "./descriptions";
 import { PageForm, ProjectForm, SiteForm } from "./Fields";
 import { patched } from "./gallery";
 import {
@@ -349,7 +349,10 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
     }
     void run(async () => {
       let { saved } = current;
-      if (!saved || dirty) {
+      // A saved draft can still hold a placeholder. Try once more before it is public.
+      const retry =
+        action === "publish" && current.kind !== "site_copy" && hasPlaceholder(current.data);
+      if (!saved || dirty || retry) {
         const next = await described(current);
         const slug = next.kind === "projects" ? projectSlug(next.data.title, projects) : "";
         saved = await save(next.kind, saved, next.data, slug);
