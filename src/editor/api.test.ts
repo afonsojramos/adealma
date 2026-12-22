@@ -151,6 +151,17 @@ describe("Photo uploads", () => {
     FakeXhr.last.finish(401, { error: { code: "UNAUTHORIZED" } });
     expect(await expired).toContain("sessão");
   });
+  it("settles on responses the browser or parser cannot read", async () => {
+    const strange = start().pending.catch(failure);
+    FakeXhr.last.finish(600, {});
+    expect(await strange).toBeTruthy();
+
+    const signedOut = start().pending.catch(failure);
+    FakeXhr.last.status = 401;
+    FakeXhr.last.responseText = "<html>";
+    FakeXhr.last.dispatchEvent(new Event("load"));
+    expect(await signedOut).toContain("sessão");
+  });
   it("refuses files the site cannot use before sending them", () => {
     expect(fileProblem(file)).toBe("");
     expect(fileProblem(new File(["x"], "a.heic", { type: "image/heic" }))).toContain("JPEG");

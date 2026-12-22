@@ -21,6 +21,9 @@ export const media = z
       .looseObject({
         storageKey: z.string().optional(),
         altEn: z.string().optional(),
+        // Set on a photo chosen for the list or the end of the page, so it
+        // stays there even while it is also first in the gallery.
+        pinned: z.boolean().optional().catch(undefined),
         // This reaches an image URL. Unreadable framing falls back to automatic.
         focus: z.object({ x: axis, y: axis }).optional().catch(undefined),
       })
@@ -123,10 +126,11 @@ export function cover(slide: Slide) {
 }
 
 // The first slide is the cover. Persist both crops using the same media reference.
-// A different image in an existing slot is an intentional override.
+// A pinned or different image in a slot is an intentional override.
 export function editProject(data: ProjectFields): ProjectFields {
   const first = data.images[0];
-  const automatic = (image: Photo | null | undefined) => !!first && sameImage(image, cover(first));
+  const automatic = (image: Photo | null | undefined) =>
+    !!first && !image?.meta?.pinned && sameImage(image, cover(first));
   return {
     ...data,
     banner: automatic(data.banner) ? undefined : data.banner,
@@ -225,6 +229,8 @@ export function editableValues(kind: Collection, fields: object) {
       slides(p.images),
       image(p.banner),
       image(p.preview),
+      !!p.banner?.meta?.pinned,
+      !!p.preview?.meta?.pinned,
     ];
   }
   if (kind === "pages") {

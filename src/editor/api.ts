@@ -37,12 +37,13 @@ async function unwrap(response: Response) {
   if (response.status === 413) {
     throw new Error("A fotografia é demasiado grande. Escolha um ficheiro mais pequeno.");
   }
+  // A sign-in response can be empty or HTML, so check it before parsing.
+  if (response.status === 401) {
+    throw new Error("A sessão terminou. Inicie sessão noutro separador e volte a tentar.");
+  }
   const result: unknown = await response.json();
   if (!response.ok) {
     const code = problem.safeParse(result).data?.error.code;
-    if (response.status === 401) {
-      throw new Error("A sessão terminou. Inicie sessão noutro separador e volte a tentar.");
-    }
     if (code === "ENTRY_LOCKED") {
       throw new Error("Outra pessoa está a editar este conteúdo. Tente novamente mais tarde.");
     }
@@ -166,7 +167,7 @@ const STALLED = 60_000;
 // fetch cannot report upload progress. Limit the time without progress, not the
 // total, so a large photo on a slow connection can still finish.
 function send(form: FormData, signal: AbortSignal, onProgress: (share: number) => void) {
-  return new Promise<Response>((resolve, reject) => {
+  return new Promise<XMLHttpRequest>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     let timer: ReturnType<typeof setTimeout>;
     function settle(result: () => void) {
@@ -196,9 +197,7 @@ function send(form: FormData, signal: AbortSignal, onProgress: (share: number) =
         onProgress(event.loaded / event.total);
       }
     });
-    xhr.addEventListener("load", () =>
-      settle(() => resolve(new Response(xhr.responseText || null, { status: xhr.status }))),
-    );
+    xhr.addEventListener("load", () => settle(() => resolve(xhr)));
     xhr.addEventListener("error", () => settle(() => reject(new TypeError("network"))));
     xhr.open("POST", "/_emdash/api/media");
     xhr.setRequestHeader("X-EmDash-Request", "1");
@@ -214,9 +213,10 @@ export async function uploadPhoto(
 ) {
   const form = new FormData();
   form.set("file", file);
+  const { responseText, status } = await send(form, signal, onProgress);
   const {
     item: { url, alt, storageKey, ...rest },
-  } = upload.parse(await unwrap(await send(form, signal, onProgress)));
+  } = upload.parse(await unwrap(new Response(responseText || null, { status })));
   return {
     image: { ...rest, provider: "local", src: url, alt: alt ?? "", meta: { storageKey } },
     alt: alt ?? "",
