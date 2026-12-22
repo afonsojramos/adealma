@@ -39,7 +39,10 @@ import type {
   SiteFields,
 } from "./model";
 import { IDLE } from "./Photos";
+import { isList, sameForm } from "./places";
+import type { Place } from "./places";
 import { useConfirm } from "./useConfirm";
+import { useHistory } from "./useHistory";
 
 const ROW =
   "flex items-center gap-5 rounded-md px-4 py-4 text-left outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50";
@@ -50,7 +53,9 @@ type Form =
   | { kind: "projects"; data: ProjectFields }
   | { kind: "pages"; data: PageFields }
   | { kind: "site_copy"; data: SiteFields };
-type Editing = Form & { saved: Saved | null; localKey?: string };
+/** `session` tells one opening of a form from the next, even of the same project. */
+type Opened = Form & { saved: Saved | null; localKey?: string };
+type Editing = Opened & { session: number };
 type LocalDraft = { key: string; data: ProjectFields };
 
 function localDrafts(prefix: string) {
@@ -175,6 +180,23 @@ function Preview({ saved, kind, close }: { saved: Saved; kind: Collection; close
     </Dialog>
   );
 }
+async function load(kind: Collection, item: Item): Promise<Opened> {
+  const saved = await read(kind, item);
+  if (
+    saved.item.locale !== item.locale ||
+    saved.item.id !== item.id ||
+    (kind !== "projects" && saved.item.slug !== item.slug)
+  ) {
+    throw new Error("Não foi possível abrir esta versão. Volte à lista e tente novamente.");
+  }
+  const fields = saved.item.data;
+  if (kind === "projects") {
+    return { kind, saved, data: projectFields.parse(fields) };
+  }
+  return kind === "pages"
+    ? { kind, saved, data: pageFields.parse(fields) }
+    : { kind, saved, data: siteFields.parse(fields) };
+}
 /** Bring the first field that needs attention into view, whichever kind it is. */
 function showProblem() {
   requestAnimationFrame(() => {
@@ -201,34 +223,51 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
   const { confirm, dialog } = useConfirm();
   const heading = useRef<HTMLHeadingElement>(null);
   const signedOut = useRef(false);
+  const sessions = useRef(0);
+  /** The latest task. An earlier one that finishes late must not change the screen. */
+  const latest = useRef(0);
+  /** What is on screen, and whether leaving it now would interrupt a save. */
+  const shown = useRef<Place | null>(null);
+  const saving = useRef(false);
 
-  async function run(task: () => Promise<void>) {
+  async function run(task: (current: () => boolean) => Promise<void>) {
+    latest.current += 1;
+    const id = latest.current;
+    const current = () => id === latest.current;
     setBusy(true);
     setError("");
     try {
-      await task();
+      await task(current);
     } catch (error_) {
-      setError(failure(error_));
+      if (current()) {
+        setError(failure(error_));
+      }
     } finally {
-      setBusy(false);
+      if (current()) {
+        setBusy(false);
+      }
     }
+  }
+  /** Run a task that navigation must wait for. */
+  function commit(task: () => Promise<void>) {
+    saving.current = true;
+    void run(task).finally(() => {
+      saving.current = false;
+    });
   }
   const refresh = useCallback(
     () =>
       Promise.all([entries("projects"), entries("pages"), entries("site_copy")]).then(
         ([list, articles, site]) => {
+          const groups = groupPages(articles, site);
           setLocals(localDrafts(prefix));
           setProjects(list);
-          setPages(groupPages(articles, site));
+          setPages(groups);
+          return { list, groups };
         },
       ),
     [prefix],
   );
-  useEffect(() => {
-    void refresh()
-      .catch((error_: unknown) => setError(failure(error_)))
-      .finally(() => setBusy(false));
-  }, [refresh]);
   // Failed uploads exist only in this form until they are sent again.
   const unsent = activity.uploading || activity.failed;
   useEffect(() => {
@@ -243,8 +282,10 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty, busy, unsent]);
-  function show(next: Editing | null) {
-    setForm(next);
+  function show(next: Opened | null) {
+    sessions.current += 1;
+    setForm(next && { ...next, session: sessions.current });
+    setPreview(false);
     if (next?.saved && next.kind !== "projects") {
       setPageLocale(next.saved.item.locale);
     }
@@ -260,26 +301,80 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
     setDirty(true);
     setError("");
   }
-  function open(kind: Collection, item: Item) {
-    void run(async () => {
-      const saved = await read(kind, item);
-      if (
-        saved.item.locale !== item.locale ||
-        saved.item.id !== item.id ||
-        (kind !== "projects" && saved.item.slug !== item.slug)
-      ) {
-        throw new Error("Não foi possível abrir esta versão. Volte à lista e tente novamente.");
-      }
-      const fields = saved.item.data;
-      if (kind === "projects") {
-        show({ kind, saved, data: projectFields.parse(fields) });
-      } else if (kind === "pages") {
-        show({ kind, saved, data: pageFields.parse(fields) });
-      } else {
-        show({ kind, saved, data: siteFields.parse(fields) });
+  /** Find what an address points at, or null when it is no longer there. */
+  async function find(place: Place): Promise<Opened | null> {
+    if (place.view === "new") {
+      const date = String(new Date().getFullYear());
+      return { kind: "projects", saved: null, data: projectFields.parse({ date }) };
+    }
+    if (place.view === "draft") {
+      const localKey = prefix + place.id;
+      const draft = localDrafts(prefix).find(({ key }) => key === localKey);
+      return draft ? { kind: "projects", saved: null, localKey, data: draft.data } : null;
+    }
+    // A bookmark or a refresh arrives before the lists do.
+    const { list, groups } =
+      projects.length || pages.length ? { list: projects, groups: pages } : await refresh();
+    if (place.view === "project") {
+      const item = list.find(({ id, slug }) => (slug ?? id) === place.id);
+      return item ? load("projects", item) : null;
+    }
+    const group = place.view === "page" && groups.find(({ slug }) => slug === place.id);
+    const item = group && place.view === "page" && group[place.locale];
+    return group && item ? load(group.kind, item) : null;
+  }
+  function arrive(place: Place) {
+    const before = shown.current;
+    shown.current = place;
+    if (before && !isList(place) && sameForm(before, place)) {
+      setPreview(!!place.preview);
+      return;
+    }
+    setTab(place.view === "pages" || place.view === "page" ? "pages" : "projects");
+    if (isList(place)) {
+      show(null);
+      void run(async () => {
+        await refresh();
+      });
+      return;
+    }
+    void run(async (current) => {
+      try {
+        const found = await find(place);
+        if (!current()) {
+          return;
+        }
+        if (!found) {
+          throw new Error("Este conteúdo já não existe.");
+        }
+        show(found);
+        setPreview(!!place.preview && !!found.saved);
+      } catch (error_) {
+        // Fall back to the list, where there is something to choose from.
+        if (current()) {
+          const list: Place = { view: place.view === "page" ? "pages" : "projects" };
+          shown.current = list;
+          history.rename(list);
+          show(null);
+          await refresh().catch(() => null);
+        }
+        throw error_;
       }
     });
   }
+  const history = useHistory({
+    arrive,
+    mayLeave: (next) => {
+      if (saving.current) {
+        toast("A guardar. Aguarde um momento.");
+        return false;
+      }
+      return (
+        (!!shown.current && !isList(next) && sameForm(shown.current, next)) ||
+        canLeave("Sair sem guardar?", "Sair sem guardar")
+      );
+    },
+  });
   async function canLeave(title: string, action: string) {
     if (!dirty && !unsent) {
       return true;
@@ -291,8 +386,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
   }
   async function back() {
     if (await canLeave("Sair sem guardar?", "Sair sem guardar")) {
-      show(null);
-      void run(refresh);
+      history.leave({ view: tab });
     }
   }
   async function discard(key: string) {
@@ -314,7 +408,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
   }
   async function leave() {
     if (await canLeave("Terminar a sessão sem guardar?", "Terminar sessão")) {
-      void run(async () => {
+      commit(async () => {
         await logout();
         // The user already confirmed leaving before signing out.
         signedOut.current = true;
@@ -322,10 +416,16 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
       });
     }
   }
+  /** Saving gives new work its own address, so a refresh finds it again. */
+  function renamed(place: Place) {
+    shown.current = place;
+    history.rename(place);
+  }
   function saveOnDevice(data: ProjectFields, previous?: string) {
     try {
       const localKey = saveLocalDraft(localStorage, prefix, data, previous);
-      setForm((latest) => latest && { ...latest, localKey });
+      setForm((open) => open && { ...open, localKey });
+      renamed({ view: "draft", id: localKey.slice(prefix.length) });
       setDirty(false);
       toast.success("Rascunho guardado neste dispositivo", {
         description: "Fica guardado no site quando todos os campos estiverem preenchidos.",
@@ -361,7 +461,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
         return;
       }
     }
-    void run(async () => {
+    commit(async () => {
       let { saved } = current;
       // A saved draft can still hold a placeholder. Try once more before it is public.
       const retry =
@@ -372,6 +472,9 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
         saved = await save(next.kind, saved, next.data, slug);
         setForm({ ...next, saved, localKey: undefined });
         setDirty(false);
+        if (!current.saved) {
+          renamed({ view: "project", id: saved.item.slug ?? saved.item.id });
+        }
         if (current.localKey) {
           try {
             localStorage.removeItem(current.localKey);
@@ -382,11 +485,13 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
       }
       if (action === "publish") {
         await publish(current.kind, saved);
-        show(null);
         toast.success("Publicado");
-        await refresh();
+        saving.current = false;
+        history.leave({ view: tab });
       } else if (action === "preview") {
-        setPreview(true);
+        if (shown.current) {
+          history.go({ ...shown.current, preview: true });
+        }
       } else {
         toast.success("Rascunho guardado");
       }
@@ -403,7 +508,8 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
       return;
     }
     if (await canLeave("Mudar de idioma sem guardar?", "Mudar de idioma")) {
-      open(page.kind, item);
+      // The same page in another language, so it adds no step to go back through.
+      history.replace({ view: "page", id: page.slug, locale });
     }
   }
   const pending =
@@ -411,6 +517,11 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
     !form?.saved ||
     form.saved.item.status !== "published" ||
     !!form.saved.item.draftRevisionId;
+  // The browser lists these in its history.
+  const tabTitle = (title ?? (tab === "pages" ? "Páginas" : "Projetos")) + " · a de alma";
+  useEffect(() => {
+    document.title = tabTitle;
+  }, [tabTitle]);
   const problems = form && attempted ? problemsOf(form) : {};
   const state = busy
     ? "A aguardar…"
@@ -501,7 +612,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                   variant="outline"
                   size="sm"
                   disabled={busy}
-                  onClick={() => void run(refresh)}
+                  onClick={() => arrive({ view: tab })}
                 >
                   Tentar novamente
                 </Button>
@@ -524,23 +635,14 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                     key={key}
                     aria-pressed={tab === key}
                     className="rounded-sm underline-offset-8 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:underline aria-[pressed=false]:text-muted-foreground"
-                    onClick={() => setTab(key)}
+                    onClick={() => tab !== key && history.go({ view: key })}
                   >
                     {key === "projects" ? "Projetos" : "Páginas"}
                   </button>
                 ))}
               </div>
               {tab === "projects" && (
-                <Button
-                  disabled={busy}
-                  onClick={() =>
-                    show({
-                      kind: "projects",
-                      saved: null,
-                      data: projectFields.parse({ date: String(new Date().getFullYear()) }),
-                    })
-                  }
-                >
+                <Button disabled={busy} onClick={() => history.go({ view: "new" })}>
                   <PlusIcon /> Novo projeto
                 </Button>
               )}
@@ -553,7 +655,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                       type="button"
                       className={ROW + " -ml-4 min-w-0 flex-1"}
                       disabled={busy}
-                      onClick={() => show({ kind: "projects", saved: null, localKey: key, data })}
+                      onClick={() => history.go({ view: "draft", id: key.slice(prefix.length) })}
                     >
                       <span className="flex h-16 w-22 shrink-0 items-center justify-center rounded-md bg-muted">
                         <PencilIcon className="size-4" aria-hidden="true" />
@@ -583,7 +685,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                         type="button"
                         className={FULL_ROW}
                         disabled={busy}
-                        onClick={() => open("projects", item)}
+                        onClick={() => history.go({ view: "project", id: item.slug ?? item.id })}
                       >
                         <span className="w-22 shrink-0">
                           {image && <Crop photo={cover(image)} slot="carousel" />}
@@ -627,7 +729,9 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                         type="button"
                         className={FULL_ROW + " min-h-20"}
                         disabled={busy || !item}
-                        onClick={() => item && open(entry.kind, item)}
+                        onClick={() =>
+                          item && history.go({ view: "page", id: entry.slug, locale: item.locale })
+                        }
                       >
                         <span className="min-w-0 flex-1 text-lg">{entry.title}</span>
                         <PageStatus pt={entry.pt} en={entry.en} />
@@ -664,11 +768,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                 />
               )}
             </div>
-            <fieldset
-              key={form.kind === "projects" ? "projects" : pageLocale}
-              className="min-w-0"
-              disabled={busy}
-            >
+            <fieldset key={form.session} className="min-w-0" disabled={busy}>
               {form.kind === "projects" ? (
                 <ProjectForm
                   data={form.data}
@@ -710,7 +810,11 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
               {actions}
             </div>
             {preview && form.saved && (
-              <Preview kind={form.kind} saved={form.saved} close={() => setPreview(false)} />
+              <Preview
+                kind={form.kind}
+                saved={form.saved}
+                close={() => shown.current && history.leave({ ...shown.current, preview: false })}
+              />
             )}
           </>
         )}
