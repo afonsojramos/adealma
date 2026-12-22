@@ -20,19 +20,62 @@ it("describes blank photos and ones that only carry the title, in both languages
   );
   vi.stubGlobal("fetch", fetcher);
   const data = {
-    images: [slide("d1"), slide("d2", "Escrita à mão"), slide("d1")],
+    images: [
+      slide("d1"),
+      { image: { src: file("d2"), alt: "", meta: { altEn: "By hand" } }, alt: "Escrita à mão" },
+      slide("d1"),
+    ],
     banner: { src: file("d3"), alt: "casa nova", meta: { focus: { x: 0, y: 1 } } },
-    preview: { src: file("d4"), alt: "Pátio" },
+    preview: { src: file("d4"), alt: "Pátio", meta: { altEn: "Courtyard" } },
   };
   const next = await withDescriptions(data, "Casa Nova");
   expect(next.images.map(({ alt }) => alt)).toEqual(["PT d1", "Escrita à mão", "PT d1"]);
-  expect(next.images[1].image).toMatchObject(data.images[1].image);
+  expect(next.images[1].image).toMatchObject({ meta: { altEn: "By hand" } });
   expect(next.banner).toMatchObject({ alt: "PT d3", meta: { altEn: "EN d3", focus: { y: 1 } } });
   expect(next.preview).toEqual(data.preview);
   expect(fetcher).toHaveBeenCalledTimes(2);
   expect(projectMedia(next, "en").images[0].alt).toBe("EN d1");
   // Nothing is left to describe, so saving again costs nothing.
   expect(await withDescriptions(next, "Casa Nova")).toBe(next);
+});
+
+it("never replaces a description that someone wrote, in either language", async () => {
+  vi.stubGlobal("fetch", () => Promise.resolve(Response.json(result)));
+  const data = {
+    images: [
+      { image: { src: file("k1"), alt: "Guardada na imagem", meta: { altEn: "Kept" } }, alt: "" },
+      { image: { src: file("k2"), alt: "Pátio" }, alt: "Pátio" },
+    ],
+    banner: { src: file("k3"), alt: "Casa", meta: { altEn: "Written by hand" } },
+  };
+  const next = await withDescriptions(data, "Casa");
+  expect(next.images[0]).toMatchObject({
+    alt: "Guardada na imagem",
+    image: { meta: { altEn: "Kept" } },
+  });
+  expect(next.images[1]).toMatchObject({ alt: "Pátio", image: { meta: { altEn: result.en } } });
+  expect(next.banner).toMatchObject({ alt: result.pt, meta: { altEn: "Written by hand" } });
+});
+
+it("starts nothing new once the save has stopped waiting", async () => {
+  vi.useFakeTimers();
+  try {
+    const fetcher = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          setTimeout(() => resolve(Response.json(result)), 15_000);
+        }),
+    );
+    vi.stubGlobal("fetch", fetcher);
+    const images = Array.from({ length: 9 }, (_, i) => slide("n" + i));
+    const saving = withDescriptions({ images }, "Casa");
+    await vi.advanceTimersByTimeAsync(20_000);
+    await saving;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetcher).toHaveBeenCalledTimes(6);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("uses the page's own language", async () => {

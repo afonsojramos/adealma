@@ -121,7 +121,7 @@ export function projectSlug(title: string, items: Array<Item>) {
 }
 
 export function cover(slide: Slide) {
-  return { ...slide.image, alt: slide.alt };
+  return { ...slide.image, alt: slide.alt.trim() ? slide.alt : slide.image.alt };
 }
 
 export type Problems = Partial<Record<string, string>>;

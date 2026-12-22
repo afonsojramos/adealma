@@ -471,21 +471,29 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
             </>
           )}
         </div>
-      </header>
-      <main className={"mx-auto max-w-6xl px-5 pt-10 " + (form ? "pb-32 md:pb-16" : "pb-16")}>
         {error && (
+          // Inside the sticky header, so a failure shows wherever the form is scrolled.
           <div
             role="alert"
-            className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/40 px-4 py-3 text-destructive"
+            className="border-t border-destructive/40 bg-background text-destructive"
           >
-            {error}
-            {!form && (
-              <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(refresh)}>
-                Tentar novamente
-              </Button>
-            )}
+            <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-3">
+              {error}
+              {!form && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void run(refresh)}
+                >
+                  Tentar novamente
+                </Button>
+              )}
+            </div>
           </div>
         )}
+      </header>
+      <main className={"mx-auto max-w-6xl px-5 pt-10 " + (form ? "pb-32 md:pb-16" : "pb-16")}>
         {!form ? (
           <>
             <h1 ref={heading} tabIndex={-1} className="sr-only">
