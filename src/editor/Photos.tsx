@@ -48,6 +48,7 @@ interface Props {
   project?: boolean;
 }
 
+const UNDO = "undo-photo";
 const MAIN = {
   preview: {
     title: "Lista de projetos",
@@ -272,15 +273,36 @@ export default function Photos({
     };
   }, []);
 
+  // A notification outlives this form. Its undo must not reach the next one.
+  const active = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+      toast.dismiss(UNDO);
+    };
+  }, []);
+  function offerUndo(message: string, undo: (latest: PhotoSet) => Partial<PhotoSet>) {
+    toast(message, {
+      id: UNDO,
+      action: {
+        label: "Anular",
+        onClick: () => {
+          if (active.current) {
+            change(undo);
+          }
+        },
+      },
+    });
+  }
+
   function replace(slot: MainSlot, slide: Slide) {
     const previous = data[slot];
     change({ [slot]: cover(slide) });
     // The shape is fixed, so ask what to keep while the photo is fresh in mind.
     setFraming(slot);
     if (previous) {
-      toast("Fotografia substituída", {
-        action: { label: "Anular", onClick: () => change({ [slot]: previous }) },
-      });
+      offerUndo("Fotografia substituída", () => ({ [slot]: previous }));
     }
   }
   function reorder(from: number, to: number) {
@@ -289,15 +311,9 @@ export default function Photos({
   function take(index: number) {
     const slide = images[index];
     change((latest) => ({ images: latest.images.toSpliced(index, 1) }));
-    toast("Fotografia retirada", {
-      action: {
-        label: "Anular",
-        onClick: () =>
-          change((latest) => ({
-            images: latest.images.toSpliced(Math.min(index, latest.images.length), 0, slide),
-          })),
-      },
-    });
+    offerUndo("Fotografia retirada", (latest) => ({
+      images: latest.images.toSpliced(Math.min(index, latest.images.length), 0, slide),
+    }));
   }
 
   const keys = photoKeys(images);
