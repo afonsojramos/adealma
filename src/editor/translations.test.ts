@@ -125,6 +125,36 @@ it("leaves each language's own gallery alone until the gallery is edited", () =>
   expect(boat).not.toHaveProperty("origin");
 });
 
+it("keeps a photo that was removed and added again, and a swap of the same file", () => {
+  const both = joinPage({ pt, en });
+  const { origin: _, ...again } = both.images[1];
+  const readded = { ...both, images: [both.images[0], again] };
+  for (const [locale, original] of [
+    ["pt", pt],
+    ["en", en],
+  ] as const) {
+    expect(splitPage(readded, original, locale).images).toHaveLength(2);
+  }
+  const twice = pageFields.parse({ ...pt, images: [slide("a", "um"), slide("a", "dois")] });
+  const same = joinPage({ pt: twice, en: twice });
+  const swapped = { ...same, images: same.images.toReversed() };
+  expect(splitPage(swapped, twice, "pt").images.map(({ alt }) => alt)).toEqual(["dois", "um"]);
+});
+
+it("applies a second reorder to both languages after the first was saved", () => {
+  const other = { ...en, images: en.images.toReversed() };
+  const both = joinPage({ pt, en: other });
+  const first = { ...both, images: both.images.toReversed() };
+  const stored = { pt: splitPage(first, pt, "pt"), en: splitPage(first, other, "en") };
+  const reopened = joinPage(stored);
+  const back = { ...reopened, images: reopened.images.toReversed() };
+  expect(splitPage(back, stored.pt, "pt").images.map(({ alt }) => alt)).toEqual([
+    "barco",
+    "pedras",
+  ]);
+  expect(splitPage(back, stored.en, "en").images.map(({ alt }) => alt)).toEqual(["boat", "stones"]);
+});
+
 it("applies a new framing to both languages", () => {
   const both = joinPage({ pt, en });
   const focus = { x: 0.5, y: 0.9 };
