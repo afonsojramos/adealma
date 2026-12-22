@@ -1,4 +1,4 @@
-import { ArrowLeftIcon, ChevronRightIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { ArrowLeftIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -95,6 +95,18 @@ function Status({ item }: { item: Item }) {
     return <Badge variant="outline">Rascunho</Badge>;
   }
   return item.draftRevisionId ? <Badge variant="outline">Por publicar</Badge> : null;
+}
+const waits = (item?: Item) => !!item && (item.status !== "published" || !!item.draftRevisionId);
+/** Both languages share one row, so say which of them still has changes to publish. */
+function PageStatus({ pt, en }: { pt?: Item; en?: Item }) {
+  if (!pt && !en) {
+    return <Badge variant="outline">Indisponível</Badge>;
+  }
+  if (!waits(pt) && !waits(en)) {
+    return null;
+  }
+  const where = waits(pt) && waits(en) ? "" : waits(pt) ? " em português" : " em inglês";
+  return <Badge variant="outline">Por publicar{where}</Badge>;
 }
 function LanguageToggle({
   locale,
@@ -502,7 +514,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
             <h1 ref={heading} tabIndex={-1} className="sr-only">
               Editar o site
             </h1>
-            <div className="flex flex-wrap items-end justify-between gap-4 pb-6">
+            <div className="flex min-h-16 flex-wrap items-start justify-between gap-4 pb-6">
               <div className="flex gap-6 text-4xl tracking-tight" role="group" aria-label="Secções">
                 {(["projects", "pages"] as const).map((key) => (
                   <button
@@ -516,7 +528,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                   </button>
                 ))}
               </div>
-              {tab === "projects" ? (
+              {tab === "projects" && (
                 <Button
                   disabled={busy}
                   onClick={() =>
@@ -529,8 +541,6 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                 >
                   <PlusIcon /> Novo projeto
                 </Button>
-              ) : (
-                <LanguageToggle locale={pageLocale} select={setPageLocale} disabled={busy} />
               )}
             </div>
             {tab === "projects" ? (
@@ -584,7 +594,6 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                         <span className="flex justify-end md:w-24">
                           <Status item={item} />
                         </span>
-                        <ChevronRightIcon className="size-5 shrink-0" aria-hidden="true" />
                       </button>
                     </li>
                   );
@@ -607,7 +616,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
             ) : (
               <ul className="border-t">
                 {pages.map((entry) => {
-                  const item = entry[pageLocale];
+                  const item = entry.pt ?? entry.en;
                   return (
                     <li key={entry.slug} className="border-b">
                       <button
@@ -617,12 +626,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
                         onClick={() => item && open(entry.kind, item)}
                       >
                         <span className="min-w-0 flex-1 text-lg">{entry.title}</span>
-                        {item ? (
-                          <Status item={item} />
-                        ) : (
-                          <Badge variant="outline">Tradução indisponível</Badge>
-                        )}
-                        <ChevronRightIcon className="size-5 shrink-0" aria-hidden="true" />
+                        <PageStatus pt={entry.pt} en={entry.en} />
                       </button>
                     </li>
                   );

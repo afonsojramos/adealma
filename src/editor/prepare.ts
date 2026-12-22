@@ -2,7 +2,8 @@ import { uploadSize } from "../image";
 import type { Slot } from "../image";
 
 const LARGEST = 80 * 1024 * 1024;
-const QUALITY = 0.85;
+/** JPEG needs stronger compression to stay near WebP's size. */
+const QUALITY = { "image/webp": 0.85, "image/jpeg": 0.72 };
 
 /** Names an error about the file itself, which sending it again cannot fix. */
 export const refusal = "RefusedFile";
@@ -10,9 +11,9 @@ function refused(message: string) {
   return Object.assign(new Error(message), { name: refusal });
 }
 
-function encode(canvas: HTMLCanvasElement, type: string) {
+function encode(canvas: HTMLCanvasElement, type: keyof typeof QUALITY) {
   return new Promise<Blob | null>((resolve) => {
-    canvas.toBlob(resolve, type, QUALITY);
+    canvas.toBlob(resolve, type, QUALITY[type]);
   });
 }
 
