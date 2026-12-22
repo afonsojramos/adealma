@@ -52,8 +52,9 @@ const FULL_ROW = ROW + " -mx-4 w-[calc(100%+2rem)]";
 
 type Form =
   | { kind: "projects"; data: ProjectFields; saved: Saved | null; localKey?: string }
-  | { kind: "pages"; data: PageTexts; saved: Both<Saved> }
-  | { kind: "site_copy"; data: SiteTexts; saved: Both<Saved> };
+  /** `halfway` means one language of these edits is already public. */
+  | { kind: "pages"; data: PageTexts; saved: Both<Saved>; halfway?: boolean }
+  | { kind: "site_copy"; data: SiteTexts; saved: Both<Saved>; halfway?: boolean };
 /** `session` tells one opening of a form from the next, even of the same project. */
 type Editing = Form & { session: number };
 type LocalDraft = { key: string; data: ProjectFields };
@@ -182,15 +183,25 @@ async function openProject(item: Item): Promise<Form> {
   const saved = await load("projects", item);
   return { kind: "projects", saved, data: projectFields.parse(saved.item.data) };
 }
+function pageForm(kind: "pages" | "site_copy", saved: Both<Saved>): Form {
+  const [pt, en] = [saved.pt.item.data, saved.en.item.data];
+  return kind === "pages"
+    ? { kind, saved, data: joinPage({ pt: pageFields.parse(pt), en: pageFields.parse(en) }) }
+    : { kind, saved, data: joinSite({ pt: siteFields.parse(pt), en: siteFields.parse(en) }) };
+}
 async function loadPage(kind: "pages" | "site_copy", items: Both<Item>): Promise<Form> {
   const [pt, en] = await Promise.all([load(kind, items.pt), load(kind, items.en)]);
-  const saved = { pt, en };
-  if (kind === "pages") {
-    const fields = { pt: pageFields.parse(pt.item.data), en: pageFields.parse(en.item.data) };
-    return { kind, saved, data: joinPage(fields) };
+  return pageForm(kind, { pt, en });
+}
+/** The new revision, only while it still holds what was just published. */
+async function reread(kind: "pages" | "site_copy", { item }: Saved): Promise<Saved | null> {
+  try {
+    const fresh = await load(kind, item);
+    const same = !waits(fresh.item) && !isChanged(kind, fresh.item.data, item.data);
+    return same ? fresh : null;
+  } catch {
+    return null;
   }
-  const fields = { pt: siteFields.parse(pt.item.data), en: siteFields.parse(en.item.data) };
-  return { kind, saved, data: joinSite(fields) };
 }
 /** One language of a form, as its entry stores it. */
 function entryData(form: Exclude<Form, { kind: "projects" }>, locale: Locale) {
@@ -495,7 +506,12 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
         setForm({ ...next, saved: { ...saved } });
       }
     }
-    const done = { ...next, saved };
+    // Start again from what is stored, so the next edit is compared with that.
+    const opened = pageForm(next.kind, saved);
+    if (opened.kind === "projects") {
+      return next;
+    }
+    const done = { ...opened, session: next.session };
     setForm(done);
     return done;
   }
@@ -508,14 +524,11 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
         // It is public now, whatever happens next, so a retry must skip it.
         const done = { ...item, status: "published", draftRevisionId: null };
         saved[locale] = { ...saved[locale], item: done };
-        setForm({ ...current, saved: { ...saved } });
-        // Take the new revision only while it holds what was just published. Any
-        // other answer keeps the old one, which EmDash refuses to overwrite.
-        const fresh = await load(current.kind, item).catch(() => null);
-        if (fresh && !waits(fresh.item) && !isChanged(current.kind, fresh.item.data, item.data)) {
-          saved[locale] = fresh;
-          setForm({ ...current, saved: { ...saved } });
-        }
+        setForm({ ...current, saved: { ...saved }, halfway: true });
+        // Without its new revision, EmDash refuses a later save instead of
+        // letting it overwrite somebody else's work.
+        saved[locale] = (await reread(current.kind, saved[locale])) ?? saved[locale];
+        setForm({ ...current, saved: { ...saved }, halfway: true });
       }
     }
   }
@@ -545,8 +558,12 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
     commit(async () => {
       let done = current;
       // A saved draft can still hold a placeholder. Try once more before it is public.
+      // A new description now would reopen the language that is already public.
       const retry =
-        action === "publish" && current.kind !== "site_copy" && hasPlaceholder(current.data);
+        action === "publish" &&
+        current.kind !== "site_copy" &&
+        !(current.kind === "pages" && current.halfway) &&
+        hasPlaceholder(current.data);
       if (dirty || !savedIn(current).length || retry) {
         done = current.kind === "projects" ? await saveProject(current) : await saveBoth(current);
         setDirty(false);
