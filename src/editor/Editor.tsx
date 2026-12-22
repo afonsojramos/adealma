@@ -286,7 +286,6 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty, busy, unsent]);
   function show(next: Opened | null) {
-    dismiss();
     sessions.current += 1;
     setForm(next && { ...next, session: sessions.current });
     setPreview(false);
@@ -307,13 +306,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
   }
   /** Find what an address points at, or null when it is no longer there. */
   async function find(place: Place): Promise<Opened | null> {
-    // A bookmark or a refresh arrives before the lists do.
-    const known = projects.length || pages.length ? { list: projects, groups: pages } : null;
     if (place.view === "new" || place.view === "draft") {
-      // Naming a project needs the others, but new work can start without them.
-      if (!known) {
-        await refresh().catch(() => null);
-      }
       if (place.view === "draft") {
         const localKey = prefix + place.id;
         const draft = localDrafts(prefix).find(({ key }) => key === localKey);
@@ -322,7 +315,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
       const date = String(new Date().getFullYear());
       return { kind: "projects", saved: null, data: projectFields.parse({ date }) };
     }
-    function search({ list, groups }: NonNullable<typeof known>) {
+    function search({ list, groups }: Awaited<ReturnType<typeof refresh>>) {
       if (place.view === "project") {
         const item = list.find(({ id, slug }) => (slug ?? id) === place.id);
         return item && { kind: "projects" as const, item };
@@ -331,11 +324,15 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
       const item = group && place.view === "page" && group[place.locale];
       return group && item ? { kind: group.kind, item } : undefined;
     }
-    // The lists on hand can be older than what was just saved.
+    // A bookmark arrives before the lists do, and the lists on hand can be older
+    // than what was just saved.
+    const known = projects.length || pages.length ? { list: projects, groups: pages } : null;
     const match = (known && search(known)) ?? search(await refresh());
     return match ? load(match.kind, match.item) : null;
   }
   function arrive(place: Place) {
+    // The old form stays on screen while the next one loads. Its question must not.
+    dismiss();
     const before = shown.current;
     shown.current = place;
     if (before && !isList(place) && sameForm(before, place)) {
@@ -491,7 +488,11 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
         action === "publish" && current.kind !== "site_copy" && hasPlaceholder(current.data);
       if (!saved || dirty || retry) {
         const next = await described(current);
-        const slug = next.kind === "projects" ? projectSlug(next.data.title, projects) : "";
+        // Only a new project needs an address, and it must differ from the current ones.
+        const slug =
+          next.kind === "projects" && !saved
+            ? projectSlug(next.data.title, await entries("projects"))
+            : "";
         saved = await save(next.kind, saved, next.data, slug);
         setForm({ ...next, saved, localKey: undefined });
         setDirty(false);
