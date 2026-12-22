@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { describeUpload } from "./describe-upload";
+import { describePhoto } from "./editor/descriptions";
 
 const src = "/_emdash/api/media/file/photo-1.avif";
 const origin = "https://adealma.pt";
@@ -21,7 +22,7 @@ function bindings() {
   const input = vi.fn().mockReturnValue({ transform });
   const run = vi
     .fn()
-    .mockResolvedValue({ choices: [{ message: { content: JSON.stringify(alt) } }] });
+    .mockResolvedValue(Response.json({ choices: [{ message: { content: JSON.stringify(alt) } }] }));
   return { MEDIA: { get }, IMAGES: { input }, AI: { run }, transform, output, image };
 }
 
@@ -48,6 +49,50 @@ describe("Photo descriptions", () => {
     expect((await describeUpload(request(path), 40, env)).status).toBe(400);
     expect(env.MEDIA.get).not.toHaveBeenCalled();
   });
+  it.each([403, 429])("does not repeat processing after Workers AI returns %i", async (status) => {
+    const env = bindings();
+    env.AI.run.mockResolvedValue(new Response(null, { status }));
+    vi.stubGlobal("fetch", (url: string) =>
+      describeUpload(
+        new Request(new URL(url, origin), { method: "POST", headers: { Origin: origin } }),
+        40,
+        env,
+      ),
+    );
+    try {
+      await expect(describePhoto(src, new AbortController().signal)).rejects.toThrow();
+      expect(env.AI.run).toHaveBeenCalledTimes(1);
+      expect(env.transform).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(["R2", "Images"])("bounds a stalled %s operation before inference", async (stage) => {
+    const env = bindings();
+    const budget = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(budget.signal);
+    const stalled = stage === "R2" ? env.MEDIA.get : env.output;
+    stalled.mockImplementationOnce(() => {
+      queueMicrotask(() => budget.abort());
+      return new Promise(() => {});
+    });
+    try {
+      expect((await describeUpload(request(), 40, env)).status).toBe(504);
+      expect(env.AI.run).not.toHaveBeenCalled();
+      expect(env.image).not.toHaveBeenCalled();
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+  it("stops a cancelled request before reading the image", async () => {
+    const env = bindings();
+    expect((await describeUpload(request(src, origin, AbortSignal.abort()), 40, env)).status).toBe(
+      499,
+    );
+    expect(env.MEDIA.get).not.toHaveBeenCalled();
+  });
+
   it("sends a bounded JPEG of the R2 object to the vision model", async () => {
     const env = bindings();
     const response = await describeUpload(request(), 40, env);
@@ -77,13 +122,13 @@ describe("Photo descriptions", () => {
       JSON.stringify({ ...alt, en: "a".repeat(241) }),
     ]) {
       const env = bindings();
-      env.AI.run.mockResolvedValueOnce({ choices: [{ message: { content } }] });
+      env.AI.run.mockResolvedValueOnce(Response.json({ choices: [{ message: { content } }] }));
       const response = await describeUpload(request(), 40, env);
       expect(response.status).toBe(502);
       expect(await response.text()).toBe("");
     }
     const env = bindings();
     env.AI.run.mockRejectedValueOnce(new Error("provider"));
-    expect((await describeUpload(request(), 50, env)).status).toBe(502);
+    expect((await describeUpload(request(), 50, env)).status).toBe(500);
   });
 });
