@@ -5,6 +5,7 @@ import { SLOTS, objectPosition, slotImage, wholeImage } from "../image";
 import type { Slot } from "../image";
 import { withEnglish } from "./descriptions";
 import { withFocus } from "./gallery";
+import type { EditPhoto } from "./gallery";
 import type { Photo } from "./model";
 
 const here = () => new URL(window.location.href);
@@ -44,7 +45,7 @@ function Framing({
 }: {
   photo: Photo;
   slot: Slot;
-  update: (photo: Photo) => void;
+  update: (edit: EditPhoto) => void;
 }) {
   const [ratio, setRatio] = useState(0);
   const [grab, setGrab] = useState<{ pointer: number; at: number; travel: number } | null>(null);
@@ -54,7 +55,10 @@ function Framing({
       <div className="framing">
         <Crop photo={photo} slot={slot} />
         <p>O site escolhe o enquadramento automaticamente.</p>
-        <button type="button" onClick={() => update(withFocus(photo, { x: 0.5, y: 0.5 }))}>
+        <button
+          type="button"
+          onClick={() => update((latest) => withFocus(latest, { x: 0.5, y: 0.5 }))}
+        >
           Ajustar enquadramento
         </button>
       </div>
@@ -67,7 +71,7 @@ function Framing({
   const fits = shown > 0.99;
   function set(value: number) {
     const next = Math.round(Math.min(1, Math.max(0, value)) * 100) / 100;
-    update(withFocus(photo, { x: 0.5, y: 0.5, ...focus, [axis]: next }));
+    update((latest) => withFocus(latest, { x: 0.5, y: 0.5, ...latest.meta?.focus, [axis]: next }));
   }
   const start = percent(at * (1 - shown));
   return (
@@ -126,7 +130,7 @@ function Framing({
           />
         </label>
       )}
-      <button type="button" onClick={() => update(withFocus(photo, undefined))}>
+      <button type="button" onClick={() => update((latest) => withFocus(latest, undefined))}>
         Voltar ao automático
       </button>
     </div>
@@ -140,7 +144,7 @@ interface Props {
   /** Set when each language has its own page, and so a single description. */
   locale?: Locale;
   generating: boolean;
-  update: (photo: Photo) => void;
+  update: (edit: EditPhoto) => void;
   onGenerate: () => void;
   children?: React.ReactNode;
 }
@@ -155,7 +159,12 @@ export default function PhotoPanel({
   onGenerate,
   children,
 }: Props) {
-  function field(label: string, lang: string, value: string, set: (value: string) => Photo) {
+  function field(
+    label: string,
+    lang: string,
+    value: string,
+    set: (latest: Photo, value: string) => Photo,
+  ) {
     return (
       <label>
         {label}
@@ -164,7 +173,10 @@ export default function PhotoPanel({
           lang={lang}
           value={value}
           placeholder={generating ? "A gerar descrição…" : "Escreva uma descrição…"}
-          onChange={(e) => update(set(e.target.value))}
+          onChange={(e) => {
+            const { value: text } = e.target;
+            update((latest) => set(latest, text));
+          }}
         />
       </label>
     );
@@ -178,11 +190,11 @@ export default function PhotoPanel({
           locale ? "Descrição" : "Descrição em português",
           locale === "en" ? "en" : "pt-PT",
           photo.alt,
-          (alt) => ({ ...photo, alt }),
+          (latest, alt) => ({ ...latest, alt }),
         )}
         {!locale &&
-          field("Descrição em inglês", "en", photo.meta?.altEn ?? "", (altEn) =>
-            withEnglish(photo, altEn),
+          field("Descrição em inglês", "en", photo.meta?.altEn ?? "", (latest, altEn) =>
+            withEnglish(latest, altEn),
           )}
         <div className="tools">
           <button type="button" disabled={generating} onClick={onGenerate}>
