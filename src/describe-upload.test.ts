@@ -16,7 +16,7 @@ function request(path = src, from = origin, signal?: AbortSignal) {
 }
 function bindings() {
   const get = vi.fn().mockResolvedValue({ size: 4000, body: new ReadableStream<Uint8Array>() });
-  const image = vi.fn().mockReturnValue(new Response("YWJj").body);
+  const image = vi.fn(() => new Response("YWJj").body);
   const output = vi.fn().mockResolvedValue({ image });
   const transform = vi.fn().mockReturnValue({ output });
   const input = vi.fn().mockReturnValue({ transform });
@@ -49,6 +49,24 @@ describe("Photo descriptions", () => {
     expect((await describeUpload(request(path), 40, env)).status).toBe(400);
     expect(env.MEDIA.get).not.toHaveBeenCalled();
   });
+  it("retries a truncated response body once and uses the next description", async () => {
+    const env = bindings();
+    env.AI.run.mockResolvedValueOnce(new Response('{"choices":['));
+    vi.stubGlobal("fetch", (url: string) =>
+      describeUpload(
+        new Request(new URL(url, origin), { method: "POST", headers: { Origin: origin } }),
+        40,
+        env,
+      ),
+    );
+    try {
+      await expect(describePhoto(src, new AbortController().signal)).resolves.toEqual(alt);
+      expect(env.AI.run).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each([403, 429])("does not repeat processing after Workers AI returns %i", async (status) => {
     const env = bindings();
     env.AI.run.mockResolvedValue(new Response(null, { status }));
