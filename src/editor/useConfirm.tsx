@@ -23,6 +23,8 @@ export function useConfirm() {
   const [asked, setAsked] = useState<(Question & { answer: (yes: boolean) => void }) | null>(null);
   const [open, setOpen] = useState(false);
   function confirm(question: Question) {
+    // A new question replaces an open one, which then counts as dismissed.
+    asked?.answer(false);
     return new Promise<boolean>((resolve) => {
       setAsked({ ...question, answer: resolve });
       setOpen(true);

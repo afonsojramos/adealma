@@ -82,7 +82,7 @@ function MenuButton({ label }: { label: string }) {
 function Dropzone({
   slot,
   label,
-  hint,
+  name = label,
   multiple = false,
   disabled,
   invalid = false,
@@ -90,7 +90,8 @@ function Dropzone({
 }: {
   slot: Slot;
   label: string;
-  hint?: string;
+  /** What a screen reader announces when the visible label relies on its place. */
+  name?: string;
   multiple?: boolean;
   disabled: boolean;
   invalid?: boolean;
@@ -122,9 +123,9 @@ function Dropzone({
     >
       <ImagePlusIcon className="size-5" aria-hidden="true" />
       <span>{label}</span>
-      {hint && <span className="text-muted-foreground">{hint}</span>}
       <input
         type="file"
+        aria-label={name}
         className="absolute inset-0 size-full opacity-0"
         aria-invalid={invalid}
         accept={ACCEPT}
@@ -240,7 +241,10 @@ export default function Photos({
 }: Props) {
   const { images } = data;
   const files = useRef<Partial<Record<MainSlot, HTMLInputElement | null>>>({});
-  const [framing, setFraming] = useState<string | null>(null);
+  // Two uploads can finish together. The second waits for the open dialog.
+  const [toFrame, setToFrame] = useState<Array<string>>([]);
+  const framing = toFrame.at(0) ?? null;
+  const frame = (id: string) => setToFrame((ids) => [...ids.filter((row) => row !== id), id]);
   const [dragged, setDragged] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
   const { uploads, progress, add, retry, remove } = useUploads(({ slot }, slide) => {
@@ -273,15 +277,16 @@ export default function Photos({
     };
   }, []);
 
-  // A notification outlives this form. Its undo must not reach the next one.
+  // A notification sits outside this form. Its undo must not change a version
+  // that is already being saved, or reach the next form.
   const active = useRef(false);
   useEffect(() => {
-    active.current = true;
+    active.current = !disabled;
     return () => {
       active.current = false;
       toast.dismiss(UNDO);
     };
-  }, []);
+  }, [disabled]);
   function offerUndo(message: string, undo: (latest: PhotoSet) => Partial<PhotoSet>) {
     toast(message, {
       id: UNDO,
@@ -300,7 +305,7 @@ export default function Photos({
     const previous = data[slot];
     change({ [slot]: cover(slide) });
     // The shape is fixed, so ask what to keep while the photo is fresh in mind.
-    setFraming(slot);
+    frame(slot);
     if (previous) {
       offerUndo("Fotografia substituída", () => ({ [slot]: previous }));
     }
@@ -371,7 +376,7 @@ export default function Photos({
                           <DropdownMenuItem onClick={() => files.current[slot]?.click()}>
                             <RefreshCwIcon /> Substituir
                           </DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => setFraming(slot)}>
+                          <DropdownMenuItem onClick={() => frame(slot)}>
                             <CropIcon /> Enquadrar
                           </DropdownMenuItem>
                         </DropdownMenuContent>
@@ -381,6 +386,7 @@ export default function Photos({
                     <Dropzone
                       slot={slot}
                       label="Adicionar"
+                      name={"Adicionar fotografia: " + title}
                       disabled={disabled}
                       invalid={!!problems[slot]}
                       onFiles={(files) => add(files, slot)}
@@ -451,7 +457,7 @@ export default function Photos({
               <DropdownMenu>
                 <MenuButton label={"Opções da fotografia " + (i + 1)} />
                 <DropdownMenuContent align="end">
-                  <DropdownMenuItem onClick={() => setFraming(keys[i])}>
+                  <DropdownMenuItem onClick={() => frame(keys[i])}>
                     <CropIcon /> Enquadrar
                   </DropdownMenuItem>
                   <DropdownMenuItem disabled={!i} onClick={() => reorder(i, i - 1)}>
@@ -500,7 +506,7 @@ export default function Photos({
           photo={target}
           slot={main ?? "carousel"}
           title={main ? MAIN[main].title : "Fotografia " + (framed + 1)}
-          close={() => setFraming(null)}
+          close={() => setToFrame((ids) => ids.slice(1))}
           apply={(focus) =>
             change((latest) => {
               if (main) {

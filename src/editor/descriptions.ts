@@ -49,10 +49,12 @@ export function describe(src: string) {
 }
 
 /** Older photos carry the project name, which says nothing about the picture. */
-function needsText(photo: Photo, title: string) {
+function lacksAlt(photo: Photo, title: string) {
   const alt = photo.alt.trim().toLowerCase();
   return !alt || !!photo.meta?.altFallback || alt === title.trim().toLowerCase();
 }
+/** Only projects keep both languages on one photo. */
+const lacksEnglish = (photo: Photo, locale?: Locale) => !locale && !photo.meta?.altEn?.trim();
 
 const DEADLINE = 20_000;
 const AT_ONCE = 3;
@@ -68,15 +70,21 @@ export async function withDescriptions<T extends PhotoSet>(
 ): Promise<T> {
   const photos = [...data.images.map(cover), data.banner, data.preview];
   const waiting = new Set(
-    photos.flatMap((photo) => (photo && needsText(photo, title) ? [photo.src] : [])),
+    photos.flatMap((photo) =>
+      photo && (lacksAlt(photo, title) || lacksEnglish(photo, locale)) ? [photo.src] : [],
+    ),
   );
   if (!waiting.size) {
     return data;
   }
   const results = new Map<string, Descriptions>();
   const queue = waiting.values();
+  let expired = false;
   async function work() {
     for (const src of queue) {
+      if (expired) {
+        return;
+      }
       const result = await describe(src).catch(() => null);
       if (result) {
         results.set(src, result);
@@ -91,23 +99,22 @@ export async function withDescriptions<T extends PhotoSet>(
     }),
   ]);
   clearTimeout(timer);
+  expired = true;
 
   function fill(photo: Photo): Photo {
-    if (!needsText(photo, title)) {
-      return photo;
-    }
     const result = results.get(photo.src);
+    const missing = lacksAlt(photo, title);
     if (!result) {
-      return {
-        ...photo,
-        alt: photo.alt.trim() || title,
-        meta: { ...photo.meta, altFallback: true },
-      };
+      return missing
+        ? { ...photo, alt: photo.alt.trim() || title, meta: { ...photo.meta, altFallback: true } }
+        : photo;
     }
+    // Fill each language on its own. One written by hand always stays.
+    const alt = missing ? result[locale ?? "pt"] : photo.alt;
     const meta = { ...photo.meta, altFallback: undefined };
-    return locale
-      ? { ...photo, alt: result[locale], meta }
-      : { ...photo, alt: result.pt, meta: { ...meta, altEn: result.en } };
+    return lacksEnglish(photo, locale)
+      ? { ...photo, alt, meta: { ...meta, altEn: result.en } }
+      : { ...photo, alt, meta };
   }
   return {
     ...data,
