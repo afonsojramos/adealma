@@ -16,6 +16,7 @@ import { Crop } from "./Crop";
 import { hasPlaceholder, withDescriptions } from "./descriptions";
 import { PageForm, ProjectForm, SiteForm } from "./Fields";
 import { patched } from "./gallery";
+import { Logo } from "./Logo";
 import {
   cover,
   groupPages,
@@ -648,7 +649,7 @@ export default function Editor({ admin, userId }: { admin: boolean; userId: stri
             </>
           ) : (
             <>
-              <span className="shrink-0 tracking-[0.14em] sm:text-lg">a de alma</span>
+              <Logo />
               <nav className="flex items-center max-sm:-mr-1.5 max-sm:*:px-1.5 sm:-mr-3">
                 <Button
                   variant="ghost"
