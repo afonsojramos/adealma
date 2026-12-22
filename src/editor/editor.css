@@ -112,7 +112,7 @@ button,
   min-height: 44px;
 }
 button:disabled,
-fieldset:disabled .upload {
+.upload:has(input:disabled) {
   cursor: default;
   opacity: 0.5;
 }
@@ -353,6 +353,10 @@ input[type="radio"] {
 }
 details {
   margin-top: 1.5rem;
+}
+details.translation {
+  margin-top: 0;
+  color: var(--muted);
 }
 summary {
   cursor: pointer;

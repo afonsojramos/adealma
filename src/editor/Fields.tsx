@@ -1,3 +1,4 @@
+import type { Locale } from "../i18n/ui";
 import type { ProjectFields, PageFields, SiteFields } from "./model";
 import { states } from "./model";
 import Photos, { move } from "./Photos";
@@ -6,9 +7,10 @@ interface Props<T> {
   data: T;
   change: (data: T) => void;
   onBusy: (busy: boolean) => void;
+  onGenerating: (active: boolean) => void;
 }
 
-export function ProjectForm({ data, change, onBusy }: Props<ProjectFields>) {
+export function ProjectForm({ data, change, onBusy, onGenerating }: Props<ProjectFields>) {
   function field(key: "title" | "location" | "date" | "end_date", label: string, year = false) {
     return (
       <label>
@@ -53,6 +55,7 @@ export function ProjectForm({ data, change, onBusy }: Props<ProjectFields>) {
         onProject={change}
         onChange={(images) => change({ ...data, images })}
         onBusy={onBusy}
+        onGenerating={onGenerating}
       />
       <section>
         <h2>Descrição</h2>
@@ -79,7 +82,14 @@ export function ProjectForm({ data, change, onBusy }: Props<ProjectFields>) {
   );
 }
 
-export function PageForm({ data, change, onBusy, about }: Props<PageFields> & { about: boolean }) {
+export function PageForm({
+  data,
+  change,
+  onBusy,
+  onGenerating,
+  about,
+  locale,
+}: Props<PageFields> & { about: boolean; locale: Locale }) {
   const rows = data.paragraphs;
   function set(paragraphs: PageFields["paragraphs"]) {
     change({ ...data, paragraphs });
@@ -137,7 +147,9 @@ export function PageForm({ data, change, onBusy, about }: Props<PageFields> & { 
       {about && (
         <Photos
           images={data.images}
+          locale={locale}
           onBusy={onBusy}
+          onGenerating={onGenerating}
           onChange={(images) => change({ ...data, images })}
         />
       )}
@@ -145,7 +157,7 @@ export function PageForm({ data, change, onBusy, about }: Props<PageFields> & { 
   );
 }
 
-export function SiteForm({ data, change }: Props<SiteFields>) {
+export function SiteForm({ data, change }: Pick<Props<SiteFields>, "data" | "change">) {
   return (
     <section>
       <h2>Identidade do site</h2>
