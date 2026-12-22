@@ -147,7 +147,7 @@ export default function Photos({
             }
             onChange={(e) => {
               // A separate crop can still be waiting for this same file.
-              if (missing.filter((path) => path === photo.src).length === 1) {
+              if (!photo.alt.trim() && missing.filter((path) => path === photo.src).length === 1) {
                 setQueue((rows) => rows.filter((src) => src !== photo.src));
               }
               update({ ...photo, alt: e.target.value });
